@@ -16,17 +16,17 @@ export function hslToRgb(h: number, s: number, l: number): [number, number, numb
   return [f(0) * 255, f(8) * 255, f(4) * 255]
 }
 
-type Buf = { w: number; h: number; F: Float32Array; R: Float32Array; G: Float32Array; B: Float32Array; L: Float32Array; LC: Uint32Array; img: ImageData | null }
+type Buf = { w: number; h: number; F: Float32Array; R: Float32Array; G: Float32Array; B: Float32Array; L: Float32Array; LC: Uint32Array; LN: Float32Array; img: ImageData | null }
 const bufs = new WeakMap<HTMLCanvasElement, Buf>()
 
 /** shapes are in screen pixels; spread = how far (px) the kernel reaches past a shape's edge. */
-export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: FieldShape[], spread: number, segs: FieldSeg[] = [], SC = 3) {
+export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: FieldShape[], spread: number, segs: FieldSeg[] = [], SC = 3, flat = false) {
   const w = Math.ceil(W / SC), h = Math.ceil(H / SC)
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
   const ctx = cv.getContext('2d')!
   let buf = bufs.get(cv)
-  if (!buf || buf.w !== w || buf.h !== h) { buf = { w, h, F: new Float32Array(w * h), R: new Float32Array(w * h), G: new Float32Array(w * h), B: new Float32Array(w * h), L: new Float32Array(w * h), LC: new Uint32Array(w * h), img: ctx.createImageData(w, h) }; bufs.set(cv, buf) }
-  const { F, R, G, B, L: LF, LC } = buf
+  if (!buf || buf.w !== w || buf.h !== h) { buf = { w, h, F: new Float32Array(w * h), R: new Float32Array(w * h), G: new Float32Array(w * h), B: new Float32Array(w * h), L: new Float32Array(w * h), LC: new Uint32Array(w * h), LN: new Float32Array(w * h), img: ctx.createImageData(w, h) }; bufs.set(cv, buf) }
+  const { F, R, G, B, L: LF, LC, LN } = buf
   F.fill(0); R.fill(0); G.fill(0); B.fill(0); LF.fill(0)
 
   for (const s of shapes) {
@@ -92,7 +92,7 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
         if (d <= 0) v = 1
         else { if (d >= S) continue; const q = 1 - d * d * inv; v = q * q * q * 0.5 }
         const i = py * w + px
-        if (v > LF[i]) { LF[i] = v; LC[i] = si }
+        if (v > LF[i]) { LF[i] = v; LC[i] = si; const z = (u - neck * 0.7) / (neck * 1.1); LN[i] = z <= 0 ? 1 : z >= 1 ? 0 : 1 - z * z * (3 - 2 * z) }
       }
     }
   }
@@ -101,7 +101,14 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
       const v = LF[i]
       if (v <= 0) continue
       const [cr, cg, cb] = segs[LC[i]].rgb
-      F[i] += v; R[i] += v * cr; G[i] += v * cg; B[i] += v * cb
+      // near its own ends (weight t → 1) the line melts into the circle (sum); elsewhere it never
+      // merges with circles it passes (max). The weight fades smoothly so no seams or spikes appear.
+      const t = LN[i], f = F[i]
+      const out = Math.max(f, v) + t * Math.min(f, v)
+      const lw = f + v > 0 ? (v >= f ? 1 - t * f / (f + v) : t * v / (f + v)) : 1 // share of the line's colour
+      const fr = f > 0 ? R[i] / f : cr, fg = f > 0 ? G[i] / f : cg, fb = f > 0 ? B[i] / f : cb
+      F[i] = out
+      R[i] = out * (fr + (cr - fr) * lw); G[i] = out * (fg + (cg - fg) * lw); B[i] = out * (fb + (cb - fb) * lw)
     }
   }
 
@@ -114,13 +121,14 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
     const a = f >= 0.56 ? 1 : (f - 0.4) / 0.16
     const aa = a * a * (3 - 2 * a)
     // a lighter rim just inside the contour reads as a soft membrane
-    const rim = f < 1.1 ? 1 - (f - 0.4) / 0.7 : 0
+    // flat: one even colour and opacity everywhere inside the contour (no lighter rim)
+    const rim = flat ? 0 : f < 1.1 ? 1 - (f - 0.4) / 0.7 : 0
     const inv = 1 / f
     const lift = rim * 70
     D[o] = Math.min(255, R[i] * inv + lift)
     D[o + 1] = Math.min(255, G[i] * inv + lift)
     D[o + 2] = Math.min(255, B[i] * inv + lift)
-    D[o + 3] = aa * (150 + rim * 105)
+    D[o + 3] = aa * (flat ? 215 : 150 + rim * 105)
   }
   ctx.putImageData(img, 0, 0)
 }

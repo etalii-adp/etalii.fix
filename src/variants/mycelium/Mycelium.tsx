@@ -98,6 +98,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   }
   const carry = useRef<{ id: string; from: P; to: P; c0: Cam; t0: number; dur: number } | null>(null)
   const [, setFrame] = useState(0)
+  const committed = useRef(true)
+  useLayoutEffect(() => { committed.current = true })
   const fly = useCallback((to: Cam, dur = 900) => { flight.current = { from: { ...cam.current }, to, t0: performance.now(), dur } }, [])
   const flyRect = useCallback((r: Rect, fill = 0.88, dur?: number) => fly(camFor(r, vp.W, vp.H, fill), dur), [fly, vp])
 
@@ -150,7 +152,9 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         if (Math.abs(nx - d.x) > 0.05 || Math.abs(ny - d.y) > 0.05 || Math.abs(no - d.o) > 0.001) moving = true
         d.x = nx; d.y = ny; d.o = Math.abs(no - to) < 0.002 ? to : no
       }
-      if (moving || dirty.current) { dirty.current = false; setFrame(x => x + 1) }
+      // only ask for a new frame once the previous one is on screen; queuing renders faster than they
+      // commit would keep restarting React's work and starve other updates (e.g. opening an item)
+      if ((moving || dirty.current) && committed.current) { committed.current = false; dirty.current = false; setFrame(x => x + 1) }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -276,7 +280,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   useEffect(() => { if (lensSeen.current !== lens) { lensSeen.current = lens; setOpen([]); setElementMode(null); setTimeout(() => fitAll(1000), 50) } }, [lens, fitAll])
 
   // test / demo hook
-  useEffect(() => { (window as any).__myc = { open: openEntity, setLens, fitAll, look: (id: string, k = 0.5) => { const p = lay.pos.get(id); if (p) fly({ k, x: vp.W / 2 - p.x * k, y: vp.H / 2 - p.y * k }, 300) } } }, [openEntity, fitAll, lay, fly, vp])
+  useEffect(() => { (window as any).__myc = { dbg: () => ({ c: committed.current, f: flight.current, cam: cam.current, now: performance.now() }), open: openEntity, setLens, fitAll, look: (id: string, k = 0.5) => { const p = lay.pos.get(id); if (p) fly({ k, x: vp.W / 2 - p.x * k, y: vp.H / 2 - p.y * k }, 300) } } }, [openEntity, fitAll, lay, fly, vp])
 
   // ── host for app bricks ─────────────────────────────────────────────────
   const host: AppHost = useMemo(() => ({
@@ -565,7 +569,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const linkSpread = clamp(rimR * 0.5, 4, 60)
   useLayoutEffect(() => {
     if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3)
-    if (linkRef.current) drawField(linkRef.current, vp.W, vp.H, linkShapes, linkSpread, linkSegs, 2)
+    if (linkRef.current) drawField(linkRef.current, vp.W, vp.H, linkShapes, linkSpread, linkSegs, 2, true)
   })
 
   const trail = epi ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []
