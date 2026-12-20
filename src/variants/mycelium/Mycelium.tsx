@@ -15,7 +15,7 @@ import { layout, centroid, bounds, type Lens, type P } from './layout'
 import { camFor, camLerp, clamp, easeInOut, lerp, smooth, type Cam, type Rect } from './anim'
 import { ENTITY_PHOTO } from '../../bricks/ui/photos'
 import { WaveGrid, type WaveGridHandle } from './WaveGrid'
-import { drawField, hslToRgb, type FieldShape, type FieldSeg } from './field'
+import { drawField, drawLinkField, hslToRgb, type FieldShape, type FieldSeg, type LinkSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
 import { ElementView } from './ElementView'
 import { Hud } from './Hud'
@@ -532,7 +532,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const REASON_RGB: Partial<Record<string, [number, number, number]>> = { copied: [243, 193, 75], pasted: [243, 193, 75], navigated: [102, 212, 255], yours: [255, 255, 255] }
   const shade = (rgb: [number, number, number], f: number): [number, number, number] => [Math.min(255, rgb[0] * f), Math.min(255, rgb[1] * f), Math.min(255, rgb[2] * f)]
   const linkShapes: FieldShape[] = []
-  const linkSegs: FieldSeg[] = []
+  const linkSegs: LinkSeg[] = []
+  const nodeIndex = new Map<string, number>()
   const clusterSegs: FieldSeg[] = []
   if (itemA > 0.01) {
     for (const e of visible) {
@@ -540,6 +541,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const p = S(d), o = d.o ?? 0
       const hot = selected === e.id || focused === e.id
       const rgb = hslToRgb(groupHue(e.id), 85, hot ? 78 : active ? 44 : 62)
+      nodeIndex.set(e.id, linkShapes.length)
       if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
       else linkShapes.push({ x: p.x, y: p.y, r: rimR, rgb })
     }
@@ -552,7 +554,9 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const r = Math.min(nodeR(ed.a), nodeR(ed.b)) * (on ? 1 : 0.78)
       const L = Math.hypot(b.x - a.x, b.y - a.y)
       const mid = on ? 2.4 : ed.reason === 'episode' ? 0.7 : 0.9 + ed.weight * 0.9
-      linkSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r * 0.66, rm: mid, neck: Math.min(r * 1.75, L * 0.38) * 0.7, rgb })
+      const ia = nodeIndex.get(ed.a), ib = nodeIndex.get(ed.b)
+      if (ia === undefined || ib === undefined) continue
+      linkSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r * 0.66, rm: mid, neck: Math.min(r * 1.75, L * 0.38) * 0.7, rgb, a: ia, b: ib })
     }
   }
   if (clusterA > 0.01) {
@@ -569,7 +573,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const linkSpread = clamp(rimR * 0.5, 4, 60)
   useLayoutEffect(() => {
     if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3)
-    if (linkRef.current) drawField(linkRef.current, vp.W, vp.H, linkShapes, linkSpread, linkSegs, 2, true)
+    if (linkRef.current) drawLinkField(linkRef.current, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 2)
   })
 
   const trail = epi ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []

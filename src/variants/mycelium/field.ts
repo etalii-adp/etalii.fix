@@ -132,3 +132,127 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
   }
   ctx.putImageData(img, 0, 0)
 }
+
+// ── Link layer ──────────────────────────────────────────────────────────────
+// Rule: a node's goo is computed only from the node itself plus the links that start or end at it.
+// Lines never add to the goo of a node they merely pass, nodes never merge with each other, and
+// lines are combined with each other by max, so crossings stay clean.
+
+export interface LinkSeg extends FieldSeg { a: number; b: number }
+
+type LBuf = { w: number; h: number; BF: Float32Array; BR: Float32Array; BG: Float32Array; BB: Float32Array; LF: Float32Array; LC: Int32Array; img: ImageData }
+const lbufs = new WeakMap<HTMLCanvasElement, LBuf>()
+
+/** Kernel of a tapered segment at field pixel (px,py); all lengths already in field pixels. */
+/** end: 0 = flare at both ends, 1 = only at the a end, 2 = only at the b end. */
+function segK(ax: number, ay: number, dx: number, dy: number, L2: number, L: number, re: number, rm: number, neck: number, px: number, py: number, inv: number, S: number, end = 0) {
+  const qx = px - ax, qy = py - ay
+  let t = (qx * dx + qy * dy) / L2
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  const ex = qx - dx * t, ey = qy - dy * t
+  const dist = Math.sqrt(ex * ex + ey * ey)
+  const u = (end === 1 ? t : end === 2 ? 1 - t : Math.min(t, 1 - t)) * L
+  const wv = u >= neck ? 1 : u / neck
+  const d = dist - (rm + (re - rm) * (1 - wv) * (1 - wv))
+  if (d <= 0) return 1
+  if (d >= S) return 0
+  const q = 1 - d * d * inv
+  return q * q * q * 0.5
+}
+
+export function drawLinkField(cv: HTMLCanvasElement, W: number, H: number, nodes: FieldShape[], segs: LinkSeg[], spread: number, SC = 2) {
+  const w = Math.ceil(W / SC), h = Math.ceil(H / SC), n = w * h
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
+  const ctx = cv.getContext('2d')!
+  let b = lbufs.get(cv)
+  if (!b || b.w !== w || b.h !== h) {
+    b = { w, h, BF: new Float32Array(n), BR: new Float32Array(n), BG: new Float32Array(n), BB: new Float32Array(n), LF: new Float32Array(n), LC: new Int32Array(n), img: ctx.createImageData(w, h) }
+    lbufs.set(cv, b)
+  }
+  const { BF, BR, BG, BB, LF, LC } = b
+  BF.fill(0); LF.fill(0)
+  const S = spread / SC, inv = 1 / (S * S)
+
+  // segments in field pixels
+  const sg = segs.map(g => {
+    const ax = g.x / SC, ay = g.y / SC, dx = g.x2 / SC - ax, dy = g.y2 / SC - ay
+    const L2 = dx * dx + dy * dy
+    return { ax, ay, dx, dy, L2, L: Math.sqrt(L2), re: g.re / SC, rm: Math.max(0.6, g.rm / SC), neck: Math.max(1, g.neck / SC), rgb: g.rgb, a: g.a, b: g.b }
+  }).filter(s => s.L >= 1)
+  const incident: number[][] = nodes.map(() => [])
+  sg.forEach((s, i) => { incident[s.a]?.push(i); incident[s.b]?.push(i) })
+
+  // 1. each node with only its own links (sum), nodes combined with each other by max
+  nodes.forEach((c, ci) => {
+    const cx = c.x / SC, cy = c.y / SC, r = c.r / SC
+    const hw = (c.w ?? 0) / 2 / SC, hh = (c.h ?? 0) / 2 / SC
+    const inc = incident[ci]
+    let reach = 0
+    for (const si of inc) reach = Math.max(reach, sg[si].neck + sg[si].re + S)
+    const ex = Math.max(hw + r, reach) + S, ey = Math.max(hh + r, reach) + S
+    const x0 = Math.max(0, Math.floor(cx - ex)), x1 = Math.min(w - 1, Math.ceil(cx + ex))
+    const y0 = Math.max(0, Math.floor(cy - ey)), y1 = Math.min(h - 1, Math.ceil(cy + ey))
+    if (x0 > x1 || y0 > y1) return
+    for (let py = y0; py <= y1; py++) {
+      const dy0 = Math.max(0, Math.abs(py - cy) - hh)
+      for (let px = x0; px <= x1; px++) {
+        const dx0 = Math.max(0, Math.abs(px - cx) - hw)
+        const d = Math.sqrt(dx0 * dx0 + dy0 * dy0) - r
+        let g = d <= 0 ? 1 : d >= S ? 0 : (1 - d * d * inv) ** 3 * 0.5
+        let rr = g * c.rgb[0], gg = g * c.rgb[1], bb = g * c.rgb[2]
+        // the node melts with its own links (sum), but its links don't melt with each other (max),
+        // so two links leaving in nearly the same direction stay two lines
+        let best = 0, bi = -1
+        for (const si of inc) {
+          const s = sg[si]
+          // only the flare at this node's own end belongs to this node's goo
+          const v = segK(s.ax, s.ay, s.dx, s.dy, s.L2, s.L, s.re, s.rm, s.neck, px, py, inv, S, s.a === ci ? 1 : 2)
+          if (v > best) { best = v; bi = si }
+        }
+        if (bi >= 0) { const c2 = sg[bi].rgb; g += best; rr += best * c2[0]; gg += best * c2[1]; bb += best * c2[2] }
+        if (g <= 0) continue
+        const i = py * w + px
+        if (g > BF[i]) { BF[i] = g; BR[i] = rr / g; BG[i] = gg / g; BB[i] = bb / g }
+      }
+    }
+  })
+
+  // 2. every line on its own, lines combined by max
+  for (let si = 0; si < sg.length; si++) {
+    const s = sg[si]
+    const pad = s.rm + S
+    const bx = s.ax + s.dx, by = s.ay + s.dy
+    const x0 = Math.max(0, Math.floor(Math.min(s.ax, bx) - pad)), x1 = Math.min(w - 1, Math.ceil(Math.max(s.ax, bx) + pad))
+    const y0 = Math.max(0, Math.floor(Math.min(s.ay, by) - pad)), y1 = Math.min(h - 1, Math.ceil(Math.max(s.ay, by) + pad))
+    if (x0 > x1 || y0 > y1) continue
+    const nx = -s.dy / s.L, ny = s.dx / s.L
+    for (let py = y0; py <= y1; py++) {
+      const qy = py - s.ay
+      let lo = x0, hi = x1
+      if (Math.abs(nx) > 1e-3) {
+        const c1 = s.ax + (-pad - qy * ny) / nx, c2 = s.ax + (pad - qy * ny) / nx
+        lo = Math.max(x0, Math.floor(Math.min(c1, c2))); hi = Math.min(x1, Math.ceil(Math.max(c1, c2)))
+      }
+      for (let px = lo; px <= hi; px++) {
+        // on its own a line is plain and thin; its flare only exists inside its own nodes' goo
+        const v = segK(s.ax, s.ay, s.dx, s.dy, s.L2, s.L, s.rm, s.rm, s.neck, px, py, inv, S)
+        const i = py * w + px
+        if (v > LF[i]) { LF[i] = v; LC[i] = si }
+      }
+    }
+  }
+
+  // 3. combine: inside a node's goo the node wins, elsewhere the stronger one; one flat colour
+  const D = b.img.data
+  for (let i = 0; i < n; i++) {
+    const bf = BF[i], lf = LF[i]
+    const f = bf > lf ? bf : lf
+    const o = i * 4
+    if (f < 0.4) { D[o + 3] = 0; continue }
+    let r: number, g: number, bl: number
+    if (bf >= 0.5 || bf >= lf) { r = BR[i]; g = BG[i]; bl = BB[i] } else { const c = sg[LC[i]].rgb; r = c[0]; g = c[1]; bl = c[2] }
+    const a = f >= 0.56 ? 1 : (f - 0.4) / 0.16
+    D[o] = r; D[o + 1] = g; D[o + 2] = bl; D[o + 3] = a * a * (3 - 2 * a) * 215
+  }
+  ctx.putImageData(b.img, 0, 0)
+}
