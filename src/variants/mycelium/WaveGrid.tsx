@@ -4,6 +4,9 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import type { Cam } from './anim'
 import { Delaunay } from 'd3-delaunay'
 
+// a stable pseudo-random number in [0,1) for a grid cell
+const hash = (i: number, j: number, s: number) => { const v = Math.sin(i * 127.1 + j * 311.7 + Math.log2(s) * 74.7) * 43758.5453; return v - Math.floor(v) }
+
 export type BgMode = 'grid' | 'voronoi'
 export interface Site { x: number; y: number; hue: number }
 
@@ -78,7 +81,26 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, W, H)
-      const ss = modeRef.current === 'voronoi' ? sites?.current() ?? [] : []
+      const real = modeRef.current === 'voronoi' ? sites?.current() ?? [] : []
+      const ss: (Site & { fill?: boolean })[] = [...real]
+      if (real.length >= 3) {
+        // extra cells where the canvas is empty: points on a jittered grid that is pinned to the
+        // world (so they travel with the canvas), kept only far enough from any item
+        const near = Delaunay.from(real, p => p.x, p => p.y)
+        const c0 = cam.current
+        const ws = 2 ** Math.round(Math.log2(240 / c0.k)), st = ws * c0.k
+        const i0 = Math.floor((-60 - c0.x) / c0.k / ws) - 1, i1 = Math.ceil((W + 60 - c0.x) / c0.k / ws) + 1
+        const j0 = Math.floor((-60 - c0.y) / c0.k / ws) - 1, j1 = Math.ceil((H + 60 - c0.y) / c0.k / ws) + 1
+        let hint = 0
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+          const h1 = hash(i, j, ws), h2 = hash(j + 17, i - 31, ws)
+          const x = ((i + 0.15 + 0.7 * h1) * ws) * c0.k + c0.x, y = ((j + 0.15 + 0.7 * h2) * ws) * c0.k + c0.y
+          hint = near.find(x, y, hint)
+          const n = real[hint]
+          if (Math.hypot(n.x - x, n.y - y) < st * 0.8) continue
+          ss.push({ x, y, hue: n.hue, fill: true })
+        }
+      }
       if (ss.length >= 3) {
         // Voronoi: every item owns the patch of canvas closest to it; the cells breathe on the
         // same slow waves, bend away from the cursor and ripple like the grid does
@@ -105,8 +127,8 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
           // a faint tint of the cell's cluster colour, a little stronger near its centre
           const c = ss[i]
           const gr = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, Math.min(420, Math.max(W, H) / 3))
-          gr.addColorStop(0, `hsla(${c.hue}, 70%, 55%, 0.075)`)
-          gr.addColorStop(1, `hsla(${c.hue}, 70%, 50%, 0.018)`)
+          gr.addColorStop(0, `hsla(${c.hue}, 70%, 55%, ${c.fill ? 0.03 : 0.075})`)
+          gr.addColorStop(1, `hsla(${c.hue}, 70%, 50%, ${c.fill ? 0.012 : 0.018})`)
           ctx.fillStyle = gr
           ctx.fill(fill)
         }
