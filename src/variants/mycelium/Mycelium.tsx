@@ -219,7 +219,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       carry.current = { id: pc.id, from: pc.from, to: { x: to.x, y: to.y }, c0: { ...cam.current }, t0: performance.now(), dur: 850 }
     }
     const id = pendingFly.current
-    if (id && lay.pos.has(id)) {
+    if (id && id === elementMode) pendingFly.current = null // the element level frames itself (below)
+    else if (id && lay.pos.has(id)) {
       pendingFly.current = null
       const r = winRect(id)
       const fill = elementMode === id ? 0.92 : 0.86
@@ -229,6 +230,13 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       flyRect({ x: r.x, y: r.y, w: r.w + extra, h: r.h }, fill)
     }
   }, [lay, flyRect, winRect, elementMode, vp])
+
+  // the element level is its own depth: frame the whole layer whenever it opens or its layout settles
+  useEffect(() => {
+    if (!elementMode || !lay.pos.has(elementMode)) return
+    const t = setTimeout(() => flyRect(winRect(elementMode), 0.95, 750), 30)
+    return () => clearTimeout(t)
+  }, [elementMode, lay, flyRect, winRect])
 
   const collapse = useCallback((id: string) => {
     rippleAt(disp.current.get(id), 0.8)
@@ -497,6 +505,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const sc = S(d)
     const rgb = hslToRgb(groupHue(e.id), 70, 58)
     const o = d.o ?? 0
+    if (elementMode === e.id) return { x: sc.x, y: sc.y, r: -1e5, rgb }
     if (o > 0.001) {
       // blend continuously from the blob circle into the window rectangle, so nothing jumps
       const [w, h] = sizeOf(e.id)
@@ -542,11 +551,13 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const hot = selected === e.id || focused === e.id
       const rgb = hslToRgb(groupHue(e.id), 85, hot ? 78 : active ? 44 : 62)
       nodeIndex.set(e.id, linkShapes.length)
-      if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
+      if (elementMode === e.id) linkShapes.push({ x: p.x, y: p.y, r: -1e5, rgb }) // placeholder: no goo at element level
+      else if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
       else linkShapes.push({ x: p.x, y: p.y, r: rimR, rgb })
     }
     for (const ed of edges) {
       if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) continue
+      if (elementMode && (ed.a === elementMode || ed.b === elementMode)) continue // the element layer draws its own links
       const a = S(pos(ed.a)), b = S(pos(ed.b))
       const on = activeEdges.has(ed.id) || hoverEdge === ed.id
       const base = REASON_RGB[ed.reason] ?? hslToRgb(groupHue(ed.a), 85, 72)
@@ -570,7 +581,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       clusterSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r, rm: (1.2 + Math.min(n, 8) * 0.45) * clusterA, neck: Math.min(r * 2.5, L * 0.38), rgb: [190, 205, 250] })
     }
   }
-  const linkSpread = clamp(rimR * 0.5, 4, 60)
+  const linkSpread = clamp(rimR * 0.38, 4, 44)
   useLayoutEffect(() => {
     if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3)
     if (linkRef.current) drawLinkField(linkRef.current, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 2)
@@ -592,6 +603,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
         {itemA > 0.01 && edges.map(ed => {
           if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return null
+          if (elementMode && (ed.a === elementMode || ed.b === elementMode)) return null
           const a = S(pos(ed.a)), b = S(pos(ed.b))
           const on = activeEdges.has(ed.id) || hoverEdge === ed.id
           const cv = curve(a, b)
@@ -624,7 +636,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const nodeA = open.includes(e.id) ? 1 : Math.max(itemA, smooth(0, 0.5, o)) // fade, never pop
           if (nodeA < 0.01) return null
           return (
-            <div key={e.id} data-entity={e.id} className={`node app-${e.app} ${isOpen ? 'is-open' : ''} ${focused === e.id ? 'focused' : ''} ${selected === e.id ? 'sel' : ''} ${pinned.has(e.id) ? 'pinned' : ''}`}
+            <div key={e.id} data-entity={e.id} className={`node app-${e.app} ${isOpen ? 'is-open' : ''} ${elementMode === e.id ? 'elements' : ''} ${focused === e.id ? 'focused' : ''} ${selected === e.id ? 'sel' : ''} ${pinned.has(e.id) ? 'pinned' : ''}`}
               style={{ transform: `translate(${d.x - ww / 2}px, ${d.y - hh / 2}px)`, width: ww, height: hh, borderRadius: lerp(D / 2, 22, o), zIndex: z, opacity: nodeA, ['--hue' as any]: groupHue(e.id), ['--o' as any]: o }}
               onPointerDown={isOpen ? undefined : onNodeDown(e.id)} onPointerMove={isOpen ? undefined : onNodeMove} onPointerUp={isOpen ? undefined : onNodeUp(e.id)} onDoubleClick={isOpen ? undefined : () => openEntity(e.id)}
               onMouseDown={isOpen ? () => { if (focused !== e.id) setOpen(op => [...op.filter(x => x !== e.id), e.id]); setSelected(e.id) } : undefined}>
@@ -644,7 +656,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
                   </div>
                 </div>
               )}
-              {focused === e.id && o > 0.9 && k > 0.4 && !epi && <Rail id={e.id} edges={edges} byId={byId} onGo={(to) => openEntity(to, e.id)} k={k} />}
+              {focused === e.id && o > 0.9 && k > 0.4 && !epi && elementMode !== e.id && <Rail id={e.id} edges={edges} byId={byId} onGo={(to) => openEntity(to, e.id)} k={k} />}
             </div>
           )
         })}

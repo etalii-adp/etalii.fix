@@ -162,3 +162,17 @@
 .ev-track { flex: 1; position: relative; margin: 0 12px; } .ev-track input { width: 100%; accent-color: #f3c14b; }
 .ev-ticks { position: absolute; left: 8px; right: 8px; top: -8px; height: 6px; pointer-events: none; } .ev-ticks i { position: absolute; width: 6px; height: 6px; border-radius: 50%; transform: translateX(-3px); }
 .ev-now { display: flex; flex-direction: column; font-size: 13px; text-align: right; min-width: 150px; } .ev-now small { color: #8d9ac2; font-size: 11px; }
+
+/* Element level: the document is no longer a window but a deeper layer of the canvas itself */
+.node.elements { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+.node.elements .win { background: transparent; overflow: visible; }
+.node.elements .win-bar { align-self: flex-start; height: 40px; margin: 0 0 12px; padding: 0 8px 0 14px; border-radius: 20px; background: rgba(14,18,36,.72); border: 1px solid rgba(255,255,255,.1); color: #e8ecf8; backdrop-filter: blur(10px); }
+.node.elements .win-bar small { color: #9aa6c8; } .node.elements .win-bar button { color: #dfe6ff; } .node.elements .win-bar button:hover { background: rgba(255,255,255,.08); }
+.node.elements .win-body { overflow: visible; }
+.node.elements .ev { background: transparent; column-gap: 18px; row-gap: 14px; }
+.node.elements .ev-canvas { background: none; overflow: visible auto; }
+.node.elements .ev-hist { background: rgba(14,18,36,.72); border: 1px solid rgba(255,255,255,.1); border-radius: 24px; backdrop-filter: blur(10px); }
+.node.elements .ev-time { background: rgba(14,18,36,.72); border: 1px solid rgba(255,255,255,.1); border-radius: 22px; backdrop-filter: blur(10px); }
+.node.elements .ev-el { animation: evIn .6s cubic-bezier(.2,1,.3,1) both; backdrop-filter: blur(6px); }
+.node.elements .ev-el:nth-child(odd) { animation-delay: .05s; } .node.elements .ev-el:nth-child(3n) { animation-delay: .1s; }
+@keyframes evIn { from { opacity: 0; transform: scale(.86) translateY(14px); } to { opacity: 1; transform: none; } }

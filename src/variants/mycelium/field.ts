@@ -242,17 +242,22 @@ export function drawLinkField(cv: HTMLCanvasElement, W: number, H: number, nodes
     }
   }
 
-  // 3. combine: inside a node's goo the node wins, elsewhere the stronger one; one flat colour
+  // 3. combine. Colours blend smoothly between a node's goo and the line (no hard switch), and the
+  // edge is a soft gradient falling off from the core instead of a hard, aliased contour.
   const D = b.img.data
+  const sm = (a: number, z: number, x: number) => { const t = x <= a ? 0 : x >= z ? 1 : (x - a) / (z - a); return t * t * (3 - 2 * t) }
   for (let i = 0; i < n; i++) {
     const bf = BF[i], lf = LF[i]
     const f = bf > lf ? bf : lf
     const o = i * 4
-    if (f < 0.4) { D[o + 3] = 0; continue }
-    let r: number, g: number, bl: number
-    if (bf >= 0.5 || bf >= lf) { r = BR[i]; g = BG[i]; bl = BB[i] } else { const c = sg[LC[i]].rgb; r = c[0]; g = c[1]; bl = c[2] }
-    const a = f >= 0.56 ? 1 : (f - 0.4) / 0.16
-    D[o] = r; D[o + 1] = g; D[o + 2] = bl; D[o + 3] = a * a * (3 - 2 * a) * 215
+    if (f < 0.16) { D[o + 3] = 0; continue }
+    let r = BR[i], g = BG[i], bl = BB[i]
+    if (lf > 0) {
+      const c = sg[LC[i]].rgb
+      const s = bf <= 0 ? 0 : Math.max(sm(0.3, 0.75, bf), sm(-0.35, 0.35, bf - lf)) // share of the node's colour
+      r = c[0] + (r - c[0]) * s; g = c[1] + (g - c[1]) * s; bl = c[2] + (bl - c[2]) * s
+    }
+    D[o] = r; D[o + 1] = g; D[o + 2] = bl; D[o + 3] = sm(0.16, 0.62, f) * 220
   }
   ctx.putImageData(b.img, 0, 0)
 }
