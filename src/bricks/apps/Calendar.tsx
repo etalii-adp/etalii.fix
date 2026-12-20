@@ -1,3 +1,5 @@
+import { ENTITY_PHOTO } from '../ui/photos'
+import { Illustration } from '../ui/Illustration'
 import { memo } from 'react'
 import { ChevronDown16Regular, Video20Regular, Location24Regular, Add20Regular } from '@fluentui/react-icons'
 import type { AppProps } from './types'
@@ -25,6 +27,7 @@ export const Calendar = memo(function Calendar({ entity, host }: AppProps) {
             {Array.from({ length: 35 }, (_, i) => i - 0).map(i => { const d = i + 1; return <span key={i} className={`${d >= 14 && d <= 20 ? 'wk' : ''} ${d === 18 ? 'today' : ''}`}>{d <= 31 ? d : ''}</span> })}
           </div>
           <div className="cal-detail">
+            {ENTITY_PHOTO[entity.id] && <div className="cal-photo"><Illustration name={ENTITY_PHOTO[entity.id]} /></div>}
             <span className="dot" style={{ background: COLORS[ev.color ?? 'blue'] }} />
             <h3>{entity.title}</h3>
             <p>{fmt.date(ev.start)} · {fmt.time(ev.start)} – {fmt.time(ev.end)}</p>

@@ -1,7 +1,21 @@
 // Hand-made SVG "photos" and renders, so the mockup needs no image assets.
-import { useId } from 'react'
+import { useId, useState } from 'react'
+import { photoUrl } from './photos'
 
+/** A stock photo where one exists for this key, drawn over the SVG illustration that stays as fallback. */
 export function Illustration({ name, className, style }: { name: string; className?: string; style?: React.CSSProperties }) {
+  const url = photoUrl(name, 1000)
+  const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading')
+  if (!url || state === 'failed') return <Drawing name={name} className={className} style={style} />
+  return (
+    <span className={`ill ${className ?? ''}`} style={style}>
+      {state !== 'ok' && <Drawing name={name} />}
+      <img src={url} alt="" loading="lazy" draggable={false} onLoad={() => setState('ok')} onError={() => setState('failed')} style={{ opacity: state === 'ok' ? 1 : 0 }} />
+    </span>
+  )
+}
+
+function Drawing({ name, className, style }: { name: string; className?: string; style?: React.CSSProperties }) {
   const uid = useId().replace(/:/g, '')
   const g = (s: string) => `${s}-${uid}`
   const common = { className, style, viewBox: '0 0 400 260', preserveAspectRatio: 'xMidYMid slice' as const, width: '100%', height: '100%' }

@@ -26,3 +26,7 @@ kbd { font-family: var(--mono); font-size: 0.82em; padding: 1px 6px; border-radi
 .avatar .presence.busy { background: #d74654; }
 .avatar .presence.away { background: #f8c22c; }
 .avatar .presence.offline { background: #999; }
+.avatar-photo { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transition: opacity .4s; }
+.ill { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; }
+.ill > svg { position: absolute; inset: 0; display: block; }
+.ill > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity .5s; }

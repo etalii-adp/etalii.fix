@@ -1,4 +1,5 @@
 // Ctrl+Space: an episodic Alt+Tab. Work is shown in the order it happened,
+import { ENTITY_PHOTO } from '../../bricks/ui/photos'
 // grouped into episodes (moments), with cues (who, where, when) to recall by.
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -100,7 +101,7 @@ export function Episodic({ visits, index, byId, cue, persona, episodes, onPick, 
                   {ep.idx.map(j => {
                     const v = visits[j]; const e = byId.get(v.id)!
                     const on = j === i
-                    const pic = e.app === 'image' ? e.data.image : e.app === 'clip' ? e.data.image : e.app === 'design' ? 'render' : null
+                    const pic = ENTITY_PHOTO[e.id] ?? (e.app === 'image' ? e.data.image : e.app === 'clip' ? e.data.image : e.app === 'design' ? 'render' : null)
                     return (
                       <button key={j} ref={on ? selRef : undefined} className={`epi-card ${on ? 'on' : ''} ${v.who !== persona ? 'other' : ''}`} onMouseEnter={() => onPick(j)} onClick={() => onCommit(v.id)}>
                         <div className="epi-thumb">{pic ? <Illustration name={pic} /> : <AppIcon app={e.app} size={40} />}</div>

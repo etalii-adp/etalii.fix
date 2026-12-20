@@ -13,6 +13,7 @@ import { AppIcon, APP_META, Avatar, fmt } from '../../bricks/ui'
 import { Illustration } from '../../bricks/ui/Illustration'
 import { layout, centroid, bounds, type Lens, type P } from './layout'
 import { camFor, camLerp, clamp, easeInOut, lerp, smooth, type Cam, type Rect } from './anim'
+import { ENTITY_PHOTO } from '../../bricks/ui/photos'
 import { WaveGrid, type WaveGridHandle } from './WaveGrid'
 import { drawField, hslToRgb, type FieldShape, type FieldSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
@@ -684,6 +685,7 @@ const AppSlot = ({ e, host }: { e: Entity; host: AppHost }) => { const C = APPS[
 function Blob({ e, k, o, persona }: { e: Entity; k: number; o: number; persona: PersonaId }) {
   const fs = clamp(13 / k, 16, 44)
   const inner = e.app === 'people' ? <Avatar who={e.id} size={92} />
+    : ENTITY_PHOTO[e.id] ? <span className="thumb"><Illustration name={ENTITY_PHOTO[e.id]} /></span>
     : e.app === 'image' ? <span className="thumb"><Illustration name={e.data.image} /></span>
     : e.app === 'clip' && e.data.image ? <span className="thumb clipthumb"><Illustration name={e.data.image} /></span>
     : <AppIcon app={e.app} size={58} />

@@ -16,7 +16,7 @@ export function hslToRgb(h: number, s: number, l: number): [number, number, numb
   return [f(0) * 255, f(8) * 255, f(4) * 255]
 }
 
-type Buf = { w: number; h: number; F: Float32Array; R: Float32Array; G: Float32Array; B: Float32Array; img: ImageData | null }
+type Buf = { w: number; h: number; F: Float32Array; R: Float32Array; G: Float32Array; B: Float32Array; L: Float32Array; LC: Uint32Array; img: ImageData | null }
 const bufs = new WeakMap<HTMLCanvasElement, Buf>()
 
 /** shapes are in screen pixels; spread = how far (px) the kernel reaches past a shape's edge. */
@@ -25,9 +25,9 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h }
   const ctx = cv.getContext('2d')!
   let buf = bufs.get(cv)
-  if (!buf || buf.w !== w || buf.h !== h) { buf = { w, h, F: new Float32Array(w * h), R: new Float32Array(w * h), G: new Float32Array(w * h), B: new Float32Array(w * h), img: ctx.createImageData(w, h) }; bufs.set(cv, buf) }
-  const { F, R, G, B } = buf
-  F.fill(0); R.fill(0); G.fill(0); B.fill(0)
+  if (!buf || buf.w !== w || buf.h !== h) { buf = { w, h, F: new Float32Array(w * h), R: new Float32Array(w * h), G: new Float32Array(w * h), B: new Float32Array(w * h), L: new Float32Array(w * h), LC: new Uint32Array(w * h), img: ctx.createImageData(w, h) }; bufs.set(cv, buf) }
+  const { F, R, G, B, L: LF, LC } = buf
+  F.fill(0); R.fill(0); G.fill(0); B.fill(0); LF.fill(0)
 
   for (const s of shapes) {
     const cx = s.x / SC, cy = s.y / SC
@@ -54,9 +54,11 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
     }
   }
 
-  // links go into the same field, so they melt into the circles they connect
+  // links go into the same field, so they melt into the circles they connect. Links are combined
+  // with each other by max, not by sum, so two crossing lines stay clean lines.
   const S = spread / SC, inv = 1 / (S * S)
-  for (const g of segs) {
+  for (let si = 0; si < segs.length; si++) {
+    const g = segs[si]
     const ax = g.x / SC, ay = g.y / SC, bx = g.x2 / SC, by = g.y2 / SC
     const re = g.re / SC, rm = Math.max(0.6, g.rm / SC), neck = Math.max(1, g.neck / SC)
     const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, L = Math.sqrt(L2)
@@ -65,7 +67,6 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
     const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - pad)), x1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx) + pad))
     const y0 = Math.max(0, Math.floor(Math.min(ay, by) - pad)), y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by) + pad))
     if (x0 > x1 || y0 > y1) continue
-    const [cr, cg, cb] = g.rgb
     const nx = -dy / L, ny = dx / L
     for (let py = y0; py <= y1; py++) {
       const qy = py - ay
@@ -91,8 +92,16 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
         if (d <= 0) v = 1
         else { if (d >= S) continue; const q = 1 - d * d * inv; v = q * q * q * 0.5 }
         const i = py * w + px
-        F[i] += v; R[i] += v * cr; G[i] += v * cg; B[i] += v * cb
+        if (v > LF[i]) { LF[i] = v; LC[i] = si }
       }
+    }
+  }
+  if (segs.length) {
+    for (let i = 0, n = w * h; i < n; i++) {
+      const v = LF[i]
+      if (v <= 0) continue
+      const [cr, cg, cb] = segs[LC[i]].rgb
+      F[i] += v; R[i] += v * cr; G[i] += v * cg; B[i] += v * cb
     }
   }
 

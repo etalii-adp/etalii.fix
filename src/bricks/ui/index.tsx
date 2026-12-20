@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
+import { useState } from 'react'
+import { portraitUrl } from './photos'
 import {
   DocumentText24Regular, Globe24Regular, Mail24Regular, CalendarLtr24Regular, Image24Regular, Chat24Regular,
   TaskListSquareLtr24Regular, Person24Regular, Building24Regular, PaintBrush24Regular, Location24Regular, Clipboard24Regular,
@@ -40,11 +42,19 @@ export function who(ref: string): { name: string; short: string; hue: number; in
   return { name, short: name.split(' ')[0], hue, initials }
 }
 
+function Portrait({ refId, size }: { refId: string; size: number }) {
+  const url = portraitUrl(refId, size)
+  const [ok, setOk] = useState<boolean | null>(null)
+  if (!url || ok === false) return null
+  return <img className="avatar-photo" src={url} alt="" loading="lazy" draggable={false} onLoad={() => setOk(true)} onError={() => setOk(false)} style={{ opacity: ok ? 1 : 0 }} />
+}
+
 export const Avatar = ({ who: ref, size = 28, ring, status }: { who: string; size?: number; ring?: boolean; status?: string }) => {
   const p = who(ref)
   return (
     <span className="avatar" title={p.name} style={{ width: size, height: size, fontSize: size * 0.38, background: `linear-gradient(135deg, hsl(${p.hue} 70% 62%), hsl(${p.hue + 30} 65% 45%))`, boxShadow: ring ? `0 0 0 2px var(--ring, #fff), 0 0 0 4px hsl(${p.hue} 70% 60%)` : undefined }}>
       {p.initials}
+      <Portrait refId={ref} size={size} />
       {status && <i className={`presence ${status}`} />}
     </span>
   )

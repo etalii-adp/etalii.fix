@@ -253,3 +253,4 @@
 .dz-swatches { grid-column: 1 / -1; display: flex; gap: 6px; } .dz-swatches span { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #444; }
 .dz-comments { padding: 12px; display: flex; flex-direction: column; gap: 10px; --ring: #25252b; } .dz-comment { background: #2f2f37; border-radius: 8px; padding: 10px; } .dz-comment header { display: flex; gap: 6px; align-items: center; } .dz-comment time { margin-left: auto; color: #888; font-size: 11px; } .dz-comment p { margin: 6px 0 0; line-height: 1.45; }
 .dz-comments textarea { background: #1c1c21; border: 1px solid #3a3a42; border-radius: 6px; height: 70px; padding: 8px; resize: none; outline: none; }
+.cal-photo { height: 150px; margin: -4px 0 12px; border-radius: 10px; overflow: hidden; }
