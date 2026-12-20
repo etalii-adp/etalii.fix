@@ -4,7 +4,7 @@
 // clipboard and browsing grow the graph; Ctrl+Space recalls work in the order it happened.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Dismiss16Regular, ArrowExpand20Regular, Pin16Regular, LinkMultiple20Regular } from '@fluentui/react-icons'
+import { Dismiss16Regular, ArrowExpand20Regular, Pin16Regular, LinkMultiple20Regular, LayoutColumnTwoSplitRight20Regular } from '@fluentui/react-icons'
 import type { Entity, LinkReason, PersonaId } from '../../bricks/data/types'
 import { entities as seed, personaById } from '../../bricks/data/world'
 import { buildEdges, edgeKey, history, neighbours, REASON_LABEL, visibleEntities, type Edge, type Overrides, type Visit } from '../../bricks/data/graph'
@@ -21,14 +21,16 @@ import { WaveGrid, type WaveGridHandle } from './WaveGrid'
 import { drawField, drawLinkField, hslToRgb, type FieldShape, type FieldSeg, type LinkSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
 import { ElementView } from './ElementView'
+import { TPL, NEW, tileOptions, defaultTpl, slotRect, type TplId, type TileOption, type WS } from './tiles'
 import { Hud } from './Hud'
 import './mycelium.css'
 
 const D = 124 // blob diameter in world units
-const MAX_OPEN = 3
+const MAX_OPEN = 4
 const ELEMENT_SIZE: [number, number] = [1760, 1080]
 
-interface Disp { x: number; y: number; o: number }
+interface Disp { x: number; y: number; o: number; w?: number; h?: number }
+interface Tiling { tpl: TplId; ids: string[]; ws: WS }
 interface Toast { id: number; text: string; undo?: () => void }
 
 export default function Mycelium({ persona, onLogout }: { persona: PersonaId; onLogout: () => void }) {
@@ -49,6 +51,9 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const [selected, setSelected] = useState<string | null>(null)
   const [elementMode, setElementMode] = useState<string | null>(null)
   const [hoverEdge, setHoverEdge] = useState<string | null>(null)
+  const [tiling, setTiling] = useState<Tiling | null>(null)
+  const [jmenu, setJmenu] = useState<{ edge: string; panel: string } | null>(null)
+  const jClose = useRef(0)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [help, setHelp] = useState(false)
   const [sessionVisits, setSessionVisits] = useState<Visit[]>([])
@@ -74,19 +79,25 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const lastLens = useRef<Lens>(lens)
   const sizeOf = useCallback((id: string): [number, number] => {
     if (elementMode === id) return ELEMENT_SIZE
+    const ti = tiling ? tiling.ids.indexOf(id) : -1
+    if (tiling && ti >= 0) { const r = slotRect(tiling.ws, tiling.tpl, ti); return [r.w, r.h] }
     const e = byId.get(id)
     return e ? APP_SIZE[e.app] : [D, D]
-  }, [byId, elementMode])
+  }, [byId, elementMode, tiling])
+  const sizeRef = useRef(sizeOf)
+  sizeRef.current = sizeOf
 
   const lay = useMemo(() => {
     const big = new Map(open.map(id => { const [w, h] = sizeOf(id); return [id, Math.max(w, h) / 2 + 70] }))
     const lensChanged = lastLens.current !== lens
     lastLens.current = lens
     const l = layout(persona, visible, edges, lens, { prev: lensChanged ? undefined : lastPos.current, pinned: lensChanged ? undefined : pinned, big, spawn: spawn.current, anchor: open.at(-1) })
-    lastPos.current = l.pos
+    lastPos.current = new Map(l.pos)
+    // panels in a split layout sit in their slots, whatever the force layout says
+    if (tiling) tiling.ids.forEach((id, i) => { if (!l.pos.has(id)) return; const r = slotRect(tiling.ws, tiling.tpl, i); l.pos.set(id, { x: r.x + r.w / 2, y: r.y + r.h / 2 }) })
     return l
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [persona, visible, edges.length, overrides, lens, open.join(','), pinned, elementMode])
+  }, [persona, visible, edges.length, overrides, lens, open.join(','), pinned, elementMode, tiling])
 
   const groupHue = useCallback((id: string) => lay.groups.find(g => g.id === lay.groupOf.get(id))?.hue ?? 200, [lay])
 
@@ -149,11 +160,16 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       }
       for (const [id, p] of lay.pos) {
         if (cr && id === cr.id) continue
-        const d = disp.current.get(id) ?? (() => { const s = spawn.current.get(id) ?? p; const n = { x: s.x, y: s.y, o: 0 }; disp.current.set(id, n); return n })()
+        const d = disp.current.get(id) ?? (() => { const s = spawn.current.get(id) ?? p; const n: Disp = { x: s.x, y: s.y, o: 0 }; disp.current.set(id, n); return n })() as Disp
         if (dragging.current?.id === id) continue
         const to = open.includes(id) ? 1 : 0
         const nx = lerp(d.x, p.x, 0.12), ny = lerp(d.y, p.y, 0.12), no = lerp(d.o, to, 0.16)
         if (Math.abs(nx - d.x) > 0.05 || Math.abs(ny - d.y) > 0.05 || Math.abs(no - d.o) > 0.001) moving = true
+        // window size glides too (split layouts, element level), so panels never snap
+        const [tw, th] = sizeRef.current(id)
+        if (d.w === undefined || d.h === undefined) { d.w = tw; d.h = th }
+        else if (Math.abs(d.w - tw) > 0.5 || Math.abs(d.h - th) > 0.5) { d.w = lerp(d.w, tw, 0.14); d.h = lerp(d.h, th, 0.14); moving = true }
+        else { d.w = tw; d.h = th }
         d.x = nx; d.y = ny; d.o = Math.abs(no - to) < 0.002 ? to : no
       }
       // only ask for a new frame once the previous one is on screen; queuing renders faster than they
@@ -190,6 +206,23 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const k = edgeKey(from, id)
       if (reason === 'navigated' && !edges.some(e => e.id === k)) setOverrides(o => ({ ...o, added: [...o.added.filter(e => e.id !== k), { id: k, a: from, b: id, reason, weight: 1, t: nowIso() }] }))
     }
+    if (tiling) {
+      // split layout: an item opened from a panel takes that panel's place; anything else leaves the split
+      if (tiling.ids.includes(id)) { setOpen(o => [...o.filter(x => x !== id), id]); setSelected(id); return }
+      if (from && tiling.ids.includes(from)) {
+        setTiling({ ...tiling, ids: tiling.ids.map(x => (x === from ? id : x)) })
+        const r = slotRect(tiling.ws, tiling.tpl, tiling.ids.indexOf(from))
+        disp.current.set(id, { ...(disp.current.get(from) ?? { x: r.x + r.w / 2, y: r.y + r.h / 2, o: 1 }), o: 1 })
+        disp.current.set(from, { ...(lastPos.current.get(from) ?? lay.pos.get(from) ?? { x: 0, y: 0 }), o: 0 })
+        setOpen(o => [...o.filter(x => x !== from && x !== id), id])
+        rippleAt({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, 0.8)
+        setSelected(id)
+        if (!opts.noHistory) { const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), id]; h.i = h.stack.length - 1 }
+        setSessionVisits(v => (v.at(-1)?.id === id ? v : [...v, { t: nowIso(), id, what: 'Opened just now', who: persona }]))
+        return
+      }
+      setTiling(null)
+    }
     const fromEnt = from ? world.find(e => e.id === from) : undefined
     const carryOver = !!from && from !== id && open.includes(from) && !open.includes(id) && fromEnt?.app === ent.app
     if (carryOver) {
@@ -211,7 +244,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     if (!opts.noHistory) { const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), id]; h.i = h.stack.length - 1 }
     setSessionVisits(v => (v.at(-1)?.id === id ? v : [...v, { t: nowIso(), id, what: 'Opened just now', who: persona }]))
     if (!carryOver) pendingFly.current = id
-  }, [world, revealed, lay, sizeOf, edges, toast, persona, open])
+  }, [world, revealed, lay, sizeOf, edges, toast, persona, open, tiling])
   const pendingFly = useRef<string | null>(null)
   const pendingCarry = useRef<{ id: string; from: P } | null>(null)
   useEffect(() => {
@@ -242,13 +275,52 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     return () => clearTimeout(t)
   }, [elementMode, lay, flyRect, winRect])
 
+  // frame a split layout: the workspace fills the screen between the top and bottom bars
+  const flyWs = useCallback((ws: WS, dur = 850) => {
+    // keep clear of the level rail on the right
+    const k = Math.min((vp.W - 190) / ws.w, (vp.H - 150) / ws.h)
+    fly({ k, x: 30 + (vp.W - 190) / 2 - (ws.x + ws.w / 2) * k, y: 76 + (vp.H - 146) / 2 - (ws.y + ws.h / 2) * k }, dur)
+  }, [fly, vp])
+
+  const applyTile = useCallback((opt: TileOption, newId: string, panels: string[]) => {
+    const ids = opt.slots.map(x => (x === NEW ? newId : x))
+    let ws = tiling?.ws
+    if (!ws) {
+      const c = centroid(panels.filter(id => lay.pos.has(id)), lay.pos)
+      const w = 2800, h = w * (vp.H - 150) / (vp.W - 190)
+      ws = { x: c.x - w / 2, y: c.y - h / 2, w, h }
+    }
+    const t: Tiling = { tpl: opt.tpl, ids, ws }
+    setTiling(ids.length > 1 ? t : null)
+    if (!revealed.has(newId)) setRevealed(s => new Set(s).add(newId))
+    setOpen([...ids.filter(x => x !== newId), newId])
+    setSelected(newId)
+    setElementMode(null)
+    setJmenu(null); setHoverEdge(null)
+    const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), newId]; h.i = h.stack.length - 1
+    setSessionVisits(v => [...v, { t: nowIso(), id: newId, what: `Opened beside other panels (${opt.label.toLowerCase()})`, who: persona }])
+    const i = ids.indexOf(newId), r = slotRect(ws, opt.tpl, i)
+    rippleAt({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, 1)
+    if (ids.length > 1) flyWs(ws); else pendingFly.current = newId
+    toast(ids.length > 1 ? `${ids.length} panels side by side. Esc closes the focused one` : 'Replaced the panel')
+  }, [tiling, lay, vp, revealed, persona, flyWs, toast])
+
+  useEffect(() => { if (elementMode) setTiling(null) }, [elementMode])
+
   const collapse = useCallback((id: string) => {
     rippleAt(disp.current.get(id), 0.8)
+    if (tiling?.ids.includes(id)) {
+      const rest = tiling.ids.filter(x => x !== id)
+      setOpen(o => o.filter(x => x !== id))
+      if (rest.length > 1) { const t = { tpl: defaultTpl(rest.length), ids: rest, ws: tiling.ws }; setTiling(t); flyWs(t.ws) }
+      else { setTiling(null); if (rest[0]) pendingFly.current = rest[0] }
+      return
+    }
     setOpen(o => o.filter(x => x !== id))
     if (elementMode === id) setElementMode(null)
     const p = lay.pos.get(id)
     if (p) fly(camFor({ x: p.x - 900, y: p.y - 600, w: 1800, h: 1200 }, vp.W, vp.H, 0.9))
-  }, [elementMode, lay, fly, vp])
+  }, [elementMode, lay, fly, vp, tiling, flyWs])
 
   const travelHistory = useCallback((dir: -1 | 1) => {
     const h = hist.current
@@ -526,6 +598,24 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const activeEdges = new Set(active ? neighbours(active, edges).map(n => n.edge.id) : [])
   const gooR = 72 * Math.max(1, 0.42 / k)
   const pos = (id: string) => disp.current.get(id) ?? lay.pos.get(id) ?? { x: 0, y: 0, o: 0 }
+  const dsz = (id: string): [number, number] => { const d = disp.current.get(id); if (d?.w !== undefined && d.h !== undefined) return [d.w, d.h]; return sizeOf(id) }
+
+  // panels the user can see right now: the split layout, or loose open windows on screen
+  const panels = (() => {
+    if (tiling) return { tpl: tiling.tpl, ids: tiling.ids }
+    const ids = open.filter(id => {
+      if (id === elementMode) return false
+      const d = disp.current.get(id); if (!d || d.o < 0.9) return false
+      const p = S(d); return p.x > 0 && p.x < vp.W && p.y > 0 && p.y < vp.H
+    }).slice(-4)
+    if (ids.length < 2) return { tpl: 'one' as TplId, ids }
+    const ps = ids.map(id => pos(id))
+    const xs = ps.map(p => p.x), ys = ps.map(p => p.y)
+    const wide = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys)
+    const sorted = ids.length === 4 ? [...ids].sort((a, b) => (pos(a).y - pos(b).y) || (pos(a).x - pos(b).x)) : [...ids].sort((a, b) => wide ? pos(a).x - pos(b).x : pos(a).y - pos(b).y)
+    return { tpl: defaultTpl(ids.length, wide), ids: sorted }
+  })()
+  const panelSet = new Set(panels.ids)
 
   // metaball field shapes (screen space)
   const fieldShapes: FieldShape[] = visible.map(e => {
@@ -536,7 +626,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     if (elementMode === e.id || hiddenAt?.has(e.id)) return { x: sc.x, y: sc.y, r: -1e5, rgb }
     if (o > 0.001) {
       // blend continuously from the blob circle into the window rectangle, so nothing jumps
-      const [w, h] = sizeOf(e.id)
+      const [w, h] = dsz(e.id)
       const r = 26 * Math.min(1, k * 2) + 14
       const r0 = gooR * k * 0.62
       return { x: sc.x, y: sc.y, w: Math.max(0, (lerp(D, w, o) * k - r * 2) * smooth(0, 0.35, o)), h: Math.max(0, (lerp(D, h, o) * k - r * 2) * smooth(0, 0.35, o)), r: lerp(r0, r, smooth(0, 0.35, o)), rgb }
@@ -547,7 +637,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   
   // stretchy membrane links + sockets (item level)
   const rimR = (D / 2 + 13) * k
-  const nodeR = (id: string) => { const o = (pos(id) as Disp).o ?? 0; if (o > 0.3) { const [w, h] = sizeOf(id); return Math.min(w, h) * k * 0.16 + rimR } return rimR }
+  const nodeR = (id: string) => { const o = (pos(id) as Disp).o ?? 0; if (o > 0.3) { const [w, h] = dsz(id); return Math.min(w, h) * k * 0.16 + rimR } return rimR }
 
   const groupLinks = useMemo(() => {
     const m = new Map<string, number>()
@@ -571,6 +661,13 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const linkShapes: FieldShape[] = []
   const linkSegs: LinkSeg[] = []
   const nodeIndex = new Map<string, number>()
+  const junctions: { edge: Edge; panel: string; other: string; x: number; y: number; ang: number }[] = []
+  // one icon per line where it meets a panel; icons that would sit on top of each other slide apart along the border
+  const addJunction = (j: (typeof junctions)[number], side: 'v' | 'h') => {
+    if (j.x < 12 || j.y < 12 || j.x > vp.W - 12 || j.y > vp.H - 12) return
+    for (let n = 0; n < 12 && junctions.some(o => o.panel === j.panel && Math.hypot(o.x - j.x, o.y - j.y) < 32); n++) { if (side === 'v') j.y += 34; else j.x += 34 }
+    junctions.push(j)
+  }
   const clusterSegs: FieldSeg[] = []
   if (itemA > 0.01) {
     for (const e of visible) {
@@ -580,17 +677,32 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const rgb = hslToRgb(groupHue(e.id), 85, hot ? 78 : active ? 44 : 62)
       nodeIndex.set(e.id, linkShapes.length)
       if (elementMode === e.id || hiddenAt?.has(e.id)) linkShapes.push({ x: p.x, y: p.y, r: -1e5, rgb }) // placeholder: no goo (element level, or not created yet)
-      else if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
+      else if (o > 0.3) { const [w, h] = dsz(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
       else linkShapes.push({ x: p.x, y: p.y, r: rimR, rgb })
     }
     for (const ed of edges) {
       if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) continue
       if (elementMode && (ed.a === elementMode || ed.b === elementMode)) continue // the element layer draws its own links
       if (edgeHidden(ed)) continue
-      const a = S(pos(ed.a)), b = S(pos(ed.b))
+      let a = S(pos(ed.a)), b = S(pos(ed.b))
+      // a line meets an open panel at its border, where it melts into the panel's goo
+      const clip = (id: string, p: P, q: P): (P & { side: 'v' | 'h' }) | null => {
+        const o = (pos(id) as Disp).o ?? 0
+        if (o <= 0.3) return null
+        const [w, h] = dsz(id), hw = (lerp(D, w, o) * k) / 2, hh = (lerp(D, h, o) * k) / 2
+        const dx = q.x - p.x, dy = q.y - p.y
+        const tx = dx ? hw / Math.abs(dx) : 1e9, ty = dy ? hh / Math.abs(dy) : 1e9, t = Math.min(tx, ty)
+        return t < 1 ? { x: p.x + dx * t, y: p.y + dy * t, side: tx < ty ? 'v' as const : 'h' as const } : null
+      }
+      const ca = clip(ed.a, a, b), cb = clip(ed.b, b, a)
+      const showJ = !epi && !elementMode && k > 0.22
+      if (showJ && ca && panelSet.has(ed.a) && !panelSet.has(ed.b) && ((pos(ed.a) as Disp).o ?? 0) > 0.9) addJunction({ edge: ed, panel: ed.a, other: ed.b, x: ca.x, y: ca.y, ang: Math.atan2(b.y - a.y, b.x - a.x) }, ca.side)
+      if (showJ && cb && panelSet.has(ed.b) && !panelSet.has(ed.a) && ((pos(ed.b) as Disp).o ?? 0) > 0.9) addJunction({ edge: ed, panel: ed.b, other: ed.a, x: cb.x, y: cb.y, ang: Math.atan2(a.y - b.y, a.x - b.x) }, cb.side)
+      if (ca) a = ca
+      if (cb) b = cb
       const on = activeEdges.has(ed.id) || hoverEdge === ed.id
       const base = REASON_RGB[ed.reason] ?? hslToRgb(groupHue(ed.a), 85, 72)
-      const rgb = shade(base, on ? 1.1 : active ? 0.5 : 0.62 + ed.weight * 0.3)
+      const rgb = shade(base, on ? 1.15 : (active || hoverEdge) ? 0.42 : 0.62 + ed.weight * 0.3)
       const r = Math.min(nodeR(ed.a), nodeR(ed.b)) * (on ? 1 : 0.78)
       const L = Math.hypot(b.x - a.x, b.y - a.y)
       const mid = on ? 2.4 : ed.reason === 'episode' ? 0.7 : 0.9 + ed.weight * 0.9
@@ -660,7 +772,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const d = pos(e.id) as Disp
           const o = d.o ?? 0
           const isOpen = open.includes(e.id) || o > 0.02
-          const [w, h] = sizeOf(e.id)
+          const [w, h] = dsz(e.id)
           const ww = lerp(D, w, o), hh = lerp(D, h, o)
           const z = isOpen ? 10 + open.indexOf(e.id) : selected === e.id ? 5 : 1
           const nodeA = hiddenAt?.has(e.id) ? 0.07 : open.includes(e.id) ? 1 : Math.max(itemA, smooth(0, 0.5, o)) // fade, never pop; ghost if not created yet
@@ -686,11 +798,51 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
                   </div>
                 </div>
               )}
-              {focused === e.id && o > 0.9 && k > 0.4 && !epi && elementMode !== e.id && <Rail id={e.id} edges={edges} byId={byId} onGo={(to) => openEntity(to, e.id)} k={k} />}
+              {focused === e.id && o > 0.9 && k > 0.4 && !epi && !tiling && elementMode !== e.id && <Rail id={e.id} edges={edges} byId={byId} onGo={(to) => openEntity(to, e.id)} onHover={setHoverEdge} k={k} />}
             </div>
           )
         })}
       </div>
+
+      {junctions.length > 0 && (
+        <div className="junctions">
+          {junctions.map(j => {
+            const isOn = jmenu?.edge === j.edge.id && jmenu.panel === j.panel
+            return <button key={j.edge.id + j.panel} className={`jx ${isOn ? 'on' : ''}`} style={{ left: j.x, top: j.y, ['--hue' as any]: groupHue(j.other) }}
+              title={`Open “${byId.get(j.other)?.title}” beside`}
+              onPointerEnter={() => { clearTimeout(jClose.current); setJmenu({ edge: j.edge.id, panel: j.panel }); setHoverEdge(j.edge.id) }}
+              onPointerLeave={() => { jClose.current = window.setTimeout(() => { setJmenu(null); setHoverEdge(null) }, 260) }}>
+              <LayoutColumnTwoSplitRight20Regular />
+            </button>
+          })}
+          {jmenu && (() => {
+            const j = junctions.find(x => x.edge.id === jmenu.edge && x.panel === jmenu.panel)
+            const other = j && byId.get(j.other)
+            if (!j || !other) return null
+            const opts = tileOptions(panels.tpl, panels.ids)
+            const n = opts.length, step = Math.min(0.66, 3.6 / Math.max(1, n - 1)), R = 104
+            return (
+              <div className="jmenu" style={{ left: j.x, top: j.y, ['--hue' as any]: groupHue(j.other) }}
+                onPointerEnter={() => clearTimeout(jClose.current)}
+                onPointerLeave={() => { jClose.current = window.setTimeout(() => { setJmenu(null); setHoverEdge(null) }, 260) }}>
+                <div className="jring" />
+                <button className="jhub" onClick={() => applyTile(opts[0], j.other, panels.ids)} title={opts[0].label}><AppIcon app={other.app} size={22} /></button>
+                <div className="jtitle" style={{ transform: `translate(${Math.cos(j.ang + Math.PI) * 46}px, ${Math.sin(j.ang + Math.PI) * 46}px) translate(-50%, -50%)` }}><b>{other.title}</b><small>place beside {panels.ids.length > 1 ? 'your panels' : 'this panel'}</small></div>
+                {opts.map((op, i) => {
+                  const a = j.ang + (i - (n - 1) / 2) * step
+                  return (
+                    <button key={op.label} className="jopt" style={{ transform: `translate(${Math.cos(a) * R}px, ${Math.sin(a) * R}px) translate(-50%, -50%)`, animationDelay: `${i * 30}ms` }}
+                      onClick={() => applyTile(op, j.other, panels.ids)}>
+                      <Mini tpl={op.tpl} slots={op.slots} />
+                      <span>{op.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })()}
+        </div>
+      )}
 
       <div className="labels">
         {clusterA > 0.01 && lay.groups.map(g => {
@@ -731,6 +883,14 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   )
 }
 
+function Mini({ tpl, slots }: { tpl: TplId; slots: string[] }) {
+  return (
+    <span className="mini">
+      {TPL[tpl].slots.map(([x, y, w, h], i) => <i key={i} className={slots[i] === NEW ? 'new' : ''} style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }} />)}
+    </span>
+  )
+}
+
 const AppSlot = ({ e, host }: { e: Entity; host: AppHost }) => { const C = APPS[e.app]; return <C entity={e} host={host} /> }
 
 function Blob({ e, k, o, persona }: { e: Entity; k: number; o: number; persona: PersonaId }) {
@@ -751,13 +911,13 @@ function Blob({ e, k, o, persona }: { e: Entity; k: number; o: number; persona: 
   )
 }
 
-function Rail({ id, edges, byId, onGo, k }: { id: string; edges: Edge[]; byId: Map<string, Entity>; onGo: (id: string) => void; k: number }) {
+function Rail({ id, edges, byId, onGo, onHover, k }: { id: string; edges: Edge[]; byId: Map<string, Entity>; onGo: (id: string) => void; onHover: (edge: string | null) => void; k: number }) {
   const ns = neighbours(id, edges).filter(n => byId.has(n.other)).sort((a, b) => b.edge.weight - a.edge.weight).slice(0, 12)
   const s = clamp(1 / k, 0.6, 2.2)
   return (
     <aside className="rail" style={{ transform: `scale(${s})` }} onPointerDown={e => e.stopPropagation()}>
       <h6>Associations</h6>
-      {ns.map(({ edge, other }) => { const o = byId.get(other)!; return <button key={other} onClick={() => onGo(other)}><AppIcon app={o.app} size={20} /><span><b>{o.title}</b><small>{edge.label ?? REASON_LABEL[edge.reason]}{edge.user ? ' · yours' : ''}</small></span></button> })}
+      {ns.map(({ edge, other }) => { const o = byId.get(other)!; return <button key={other} onClick={() => { onHover(null); onGo(other) }} onPointerEnter={() => onHover(edge.id)} onPointerLeave={() => onHover(null)}><AppIcon app={o.app} size={20} /><span><b>{o.title}</b><small>{edge.label ?? REASON_LABEL[edge.reason]}{edge.user ? ' · yours' : ''}</small></span></button> })}
       <p>Click a line or press Alt+Shift+Arrow to follow</p>
     </aside>
   )
