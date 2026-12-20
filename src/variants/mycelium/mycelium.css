@@ -1,7 +1,12 @@
 .myc { position: fixed; inset: 0; overflow: hidden; background: radial-gradient(1400px 900px at 15% 0%, #14204a 0%, transparent 60%), radial-gradient(1200px 900px at 100% 100%, #2a1640 0%, transparent 55%), #080c1a; user-select: none; }
 .myc-bg { position: absolute; inset: 0; background-image: radial-gradient(rgba(160,180,255,.14) 1.2px, transparent 1.3px); cursor: grab; }
 .myc-bg:active { cursor: grabbing; }
-.myc .goo, .myc .links { position: absolute; inset: 0; pointer-events: none; }
+.myc .links { position: absolute; inset: 0; pointer-events: none; }
+.myc .field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: auto; filter: blur(1.5px) saturate(1.15); }
+.membrane, .gmembrane { fill: url(#gold); }
+.membrane .dim { opacity: .35; }
+.membrane .hot { fill: #ffe7a6; }
+.gmembrane { fill: rgba(255, 226, 160, .75); }
 .myc .links { overflow: visible; }
 .myc .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .myc .labels { position: absolute; inset: 0; pointer-events: none; }
@@ -10,6 +15,8 @@
 .edge { transition: opacity .25s; }
 .edge .vis { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .edge.on .vis { stroke-width: 3.4; filter: drop-shadow(0 0 6px currentColor); }
+.edge.strong .vis { stroke: transparent !important; filter: none; }
+.edge.strong.r-copied .vis, .edge.strong.r-pasted .vis { stroke: #7a5200 !important; stroke-width: 1.4; }
 .edge .hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
 .edge.r-episode .vis { stroke-dasharray: 2 8; }
 .edge.r-yours .vis { stroke-dasharray: 14 6; stroke: #fff; }
@@ -17,7 +24,6 @@
 .edge.r-navigated .vis { stroke: #66d4ff; }
 @keyframes dash { to { stroke-dashoffset: -30; } }
 .edge-label { display: inline-block; margin: 0 auto; width: max-content; max-width: 180px; padding: 3px 10px; border-radius: 12px; font-size: 11.5px; background: rgba(10,14,30,.85); border: 1px solid currentColor; color: #fff; white-space: nowrap; transform: translateX(calc(90px - 50%)); }
-.glink { fill: none; stroke: rgba(200,215,255,.5); stroke-linecap: round; }
 .trail path { fill: none; stroke: #fff; stroke-width: 2.5; stroke-dasharray: 8 6; opacity: .8; }
 .trail circle { fill: rgba(10,14,30,.9); stroke: #fff; stroke-width: 2; }
 .trail g.cur circle { fill: #f3c14b; stroke: #fff; }
@@ -25,7 +31,7 @@
 .trail g.cur text { fill: #1a1300; font-weight: 700; }
 
 /* nodes */
-.node { position: absolute; left: 0; top: 0; pointer-events: auto; transform-origin: 0 0; background: radial-gradient(circle at 32% 28%, hsla(var(--hue), 85%, 80%, .55), hsla(var(--hue), 70%, 42%, .35) 70%); border: 2px solid hsla(var(--hue), 90%, 80%, .55); box-shadow: 0 10px 40px -10px hsla(var(--hue), 80%, 50%, .7), inset 0 2px 8px rgba(255,255,255,.25); cursor: pointer; }
+.node { position: absolute; left: 0; top: 0; pointer-events: auto; transform-origin: 0 0; background: radial-gradient(circle at 32% 28%, hsla(var(--hue), 85%, 80%, .55), hsla(var(--hue), 70%, 42%, .35) 70%); border: 2px solid rgba(255, 228, 160, .7); box-shadow: 0 10px 40px -10px hsla(var(--hue), 80%, 50%, .7), inset 0 2px 8px rgba(255,255,255,.25); cursor: pointer; }
 .node.sel { border-color: #fff; box-shadow: 0 0 0 6px hsla(var(--hue), 90%, 70%, .35), 0 20px 50px -10px hsla(var(--hue), 80%, 50%, .9); }
 .node.is-open { background: #fafafa; border: 0; cursor: default; box-shadow: 0 0 0 calc(2px + 4px * var(--o)) hsla(var(--hue), 85%, 68%, .55), 0 40px 120px -20px rgba(0,0,0,.8); }
 .node.is-open.focused { box-shadow: 0 0 0 7px hsla(var(--hue), 90%, 70%, .85), 0 50px 140px -20px hsla(var(--hue), 80%, 30%, .9); }
