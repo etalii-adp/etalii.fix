@@ -3,7 +3,7 @@
 // association; zoom is meaning (areas → clusters → items → apps → elements); the
 // clipboard and browsing grow the graph; Ctrl+Space recalls work in the order it happened.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Dismiss16Regular, ArrowExpand20Regular, Pin16Regular, LinkMultiple20Regular } from '@fluentui/react-icons'
 import type { Entity, LinkReason, PersonaId } from '../../bricks/data/types'
 import { entities as seed, personaById } from '../../bricks/data/world'
@@ -12,8 +12,9 @@ import { APPS, APP_SIZE, type AppHost } from '../../bricks/apps'
 import { AppIcon, APP_META, Avatar, fmt } from '../../bricks/ui'
 import { Illustration } from '../../bricks/ui/Illustration'
 import { layout, centroid, bounds, type Lens, type P } from './layout'
-import { camFor, camLerp, clamp, easeInOut, lerp, smooth, taper, type Cam, type Rect } from './anim'
-import { drawField, hslToRgb, type FieldShape } from './field'
+import { camFor, camLerp, clamp, easeInOut, lerp, smooth, type Cam, type Rect } from './anim'
+import { WaveGrid, type WaveGridHandle } from './WaveGrid'
+import { drawField, hslToRgb, type FieldShape, type FieldSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
 import { ElementView } from './ElementView'
 import { Hud } from './Hud'
@@ -30,6 +31,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const me = personaById(persona)
   const rootRef = useRef<HTMLDivElement>(null)
   const fieldRef = useRef<HTMLCanvasElement>(null)
+  const linkRef = useRef<HTMLCanvasElement>(null)
   const [vp, setVp] = useState({ W: window.innerWidth, H: window.innerHeight })
   useEffect(() => { const f = () => setVp({ W: window.innerWidth, H: window.innerHeight }); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f) }, [])
 
@@ -86,6 +88,14 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   // ── camera & animation loop ─────────────────────────────────────────────
   const cam = useRef<Cam>({ x: vp.W / 2, y: vp.H / 2, k: 0.1 })
   const flight = useRef<{ from: Cam; to: Cam; t0: number; dur: number } | null>(null)
+  const waves = useRef<WaveGridHandle>(null)
+  const lastWheelRipple = useRef(0)
+  const rippleAt = (p: { x: number; y: number } | undefined, strength = 1) => {
+    if (!p) return
+    const c = cam.current
+    waves.current?.ripple(p.x * c.k + c.x, p.y * c.k + c.y, strength)
+  }
+  const carry = useRef<{ id: string; from: P; to: P; c0: Cam; t0: number; dur: number } | null>(null)
   const [, setFrame] = useState(0)
   const fly = useCallback((to: Cam, dur = 900) => { flight.current = { from: { ...cam.current }, to, t0: performance.now(), dur } }, [])
   const flyRect = useCallback((r: Rect, fill = 0.88, dur?: number) => fly(camFor(r, vp.W, vp.H, fill), dur), [fly, vp])
@@ -121,7 +131,17 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         if (t >= 1) flight.current = null
         moving = true
       }
+      const cr = carry.current
+      if (cr) {
+        const t = clamp((now - cr.t0) / cr.dur, 0, 1), e = easeInOut(t)
+        const x = lerp(cr.from.x, cr.to.x, e), y = lerp(cr.from.y, cr.to.y, e)
+        disp.current.set(cr.id, { x, y, o: 1 })
+        cam.current = { k: cr.c0.k, x: cr.c0.x - (x - cr.from.x) * cr.c0.k, y: cr.c0.y - (y - cr.from.y) * cr.c0.k }
+        if (t >= 1) carry.current = null
+        moving = true
+      }
       for (const [id, p] of lay.pos) {
+        if (cr && id === cr.id) continue
         const d = disp.current.get(id) ?? (() => { const s = spawn.current.get(id) ?? p; const n = { x: s.x, y: s.y, o: 0 }; disp.current.set(id, n); return n })()
         if (dragging.current?.id === id) continue
         const to = open.includes(id) ? 1 : 0
@@ -161,15 +181,38 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const k = edgeKey(from, id)
       if (reason === 'navigated' && !edges.some(e => e.id === k)) setOverrides(o => ({ ...o, added: [...o.added.filter(e => e.id !== k), { id: k, a: from, b: id, reason, weight: 1 }] }))
     }
-    setOpen(o => { const n = [...o.filter(x => x !== id), id]; return n.length > MAX_OPEN ? n.slice(n.length - MAX_OPEN) : n })
+    const fromEnt = from ? world.find(e => e.id === from) : undefined
+    const carryOver = !!from && from !== id && open.includes(from) && !open.includes(id) && fromEnt?.app === ent.app
+    if (carryOver) {
+      // same app, another item: the window stays where it is and shows the new item,
+      // while the canvas slides underneath it to that item's place
+      const dA = disp.current.get(from!) ?? { x: 0, y: 0, o: 1 }
+      const start = { x: dA.x, y: dA.y }
+      disp.current.set(id, { x: start.x, y: start.y, o: 1 })
+      const home = lay.pos.get(from!)
+      disp.current.set(from!, { x: home?.x ?? start.x, y: home?.y ?? start.y, o: 0 })
+      pendingCarry.current = { id, from: start }
+      setOpen(o => [...o.filter(x => x !== from && x !== id), id])
+    } else {
+      setOpen(o => { const n = [...o.filter(x => x !== id), id]; return n.length > MAX_OPEN ? n.slice(n.length - MAX_OPEN) : n })
+    }
+    rippleAt(disp.current.get(id) ?? lay.pos.get(id) ?? spawn.current.get(id), 1)
     setSelected(id)
     setElementMode(m => (m === id ? m : null))
     if (!opts.noHistory) { const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), id]; h.i = h.stack.length - 1 }
     setSessionVisits(v => (v.at(-1)?.id === id ? v : [...v, { t: nowIso(), id, what: 'Opened just now', who: persona }]))
-    pendingFly.current = id
-  }, [world, revealed, lay, sizeOf, edges, toast, persona])
+    if (!carryOver) pendingFly.current = id
+  }, [world, revealed, lay, sizeOf, edges, toast, persona, open])
   const pendingFly = useRef<string | null>(null)
+  const pendingCarry = useRef<{ id: string; from: P } | null>(null)
   useEffect(() => {
+    const pc = pendingCarry.current
+    if (pc && lay.pos.has(pc.id)) {
+      pendingCarry.current = null
+      const to = lay.pos.get(pc.id)!
+      flight.current = null
+      carry.current = { id: pc.id, from: pc.from, to: { x: to.x, y: to.y }, c0: { ...cam.current }, t0: performance.now(), dur: 850 }
+    }
     const id = pendingFly.current
     if (id && lay.pos.has(id)) {
       pendingFly.current = null
@@ -183,6 +226,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   }, [lay, flyRect, winRect, elementMode, vp])
 
   const collapse = useCallback((id: string) => {
+    rippleAt(disp.current.get(id), 0.8)
     setOpen(o => o.filter(x => x !== id))
     if (elementMode === id) setElementMode(null)
     const p = lay.pos.get(id)
@@ -231,7 +275,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   useEffect(() => { if (lensSeen.current !== lens) { lensSeen.current = lens; setOpen([]); setElementMode(null); setTimeout(() => fitAll(1000), 50) } }, [lens, fitAll])
 
   // test / demo hook
-  useEffect(() => { (window as any).__myc = { open: openEntity, setLens, fitAll } }, [openEntity, fitAll])
+  useEffect(() => { (window as any).__myc = { open: openEntity, setLens, fitAll, look: (id: string, k = 0.5) => { const p = lay.pos.get(id); if (p) fly({ k, x: vp.W / 2 - p.x * k, y: vp.H / 2 - p.y * k }, 300) } } }, [openEntity, fitAll, lay, fly, vp])
 
   // ── host for app bricks ─────────────────────────────────────────────────
   const host: AppHost = useMemo(() => ({
@@ -373,6 +417,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         if (!elementMode && e.deltaY < 0 && k > fitK * 1.5) { setElementMode(focused); pendingFly.current = focused; toast('Element level: every paragraph, image and clip with its links and full history') }
         if (elementMode === focused && e.deltaY > 0 && k < camFor(winRect(focused), vp.W, vp.H, 0.94).k * 0.7) setElementMode(null)
       }
+      const nowT = performance.now()
+      if (nowT - lastWheelRipple.current > 380) { lastWheelRipple.current = nowT; waves.current?.ripple(e.clientX, e.clientY, 0.55) }
       dirty.current = true
     }
     // the canvas never scrolls as a document; undo any scroll that focus or scrollIntoView causes
@@ -446,16 +492,17 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const sc = S(d)
     const rgb = hslToRgb(groupHue(e.id), 70, 58)
     const o = d.o ?? 0
-    if (o > 0.02) {
+    if (o > 0.001) {
+      // blend continuously from the blob circle into the window rectangle, so nothing jumps
       const [w, h] = sizeOf(e.id)
-      const r = 26 * Math.min(1, k * 2)
-      return { x: sc.x, y: sc.y, w: Math.max(0, lerp(D, w, o) * k - r), h: Math.max(0, lerp(D, h, o) * k - r), r: r + 14, rgb }
+      const r = 26 * Math.min(1, k * 2) + 14
+      const r0 = gooR * k * 0.62
+      return { x: sc.x, y: sc.y, w: Math.max(0, (lerp(D, w, o) * k - r * 2) * smooth(0, 0.35, o)), h: Math.max(0, (lerp(D, h, o) * k - r * 2) * smooth(0, 0.35, o)), r: lerp(r0, r, smooth(0, 0.35, o)), rgb }
     }
     return { x: sc.x, y: sc.y, r: gooR * k * 0.62, rgb }
   })
   const spread = clamp(gooR * k * 1.05, 14, 140)
-  useEffect(() => { if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread) })
-
+  
   // stretchy membrane links + sockets (item level)
   const rimR = (D / 2 + 13) * k
   const nodeR = (id: string) => { const o = (pos(id) as Disp).o ?? 0; if (o > 0.3) { const [w, h] = sizeOf(id); return Math.min(w, h) * k * 0.16 + rimR } return rimR }
@@ -476,35 +523,63 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     return { d: `M${a.x} ${a.y} Q${mx - dy * bend} ${my + dx * bend} ${b.x} ${b.y}`, mid: { x: mx - dy * bend * 0.5, y: my + dx * bend * 0.5 } }
   }
 
+  // ── one metaball field for links + sockets: lines melt into the circles they connect ──
+  const REASON_RGB: Partial<Record<string, [number, number, number]>> = { copied: [243, 193, 75], pasted: [243, 193, 75], navigated: [102, 212, 255], yours: [255, 255, 255] }
+  const shade = (rgb: [number, number, number], f: number): [number, number, number] => [Math.min(255, rgb[0] * f), Math.min(255, rgb[1] * f), Math.min(255, rgb[2] * f)]
+  const linkShapes: FieldShape[] = []
+  const linkSegs: FieldSeg[] = []
+  const clusterSegs: FieldSeg[] = []
+  if (itemA > 0.01) {
+    for (const e of visible) {
+      const d = pos(e.id) as Disp
+      const p = S(d), o = d.o ?? 0
+      const hot = selected === e.id || focused === e.id
+      const rgb = hslToRgb(groupHue(e.id), 85, hot ? 78 : active ? 44 : 62)
+      if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
+      else linkShapes.push({ x: p.x, y: p.y, r: rimR, rgb })
+    }
+    for (const ed of edges) {
+      if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) continue
+      const a = S(pos(ed.a)), b = S(pos(ed.b))
+      const on = activeEdges.has(ed.id) || hoverEdge === ed.id
+      const base = REASON_RGB[ed.reason] ?? hslToRgb(groupHue(ed.a), 85, 72)
+      const rgb = shade(base, on ? 1.1 : active ? 0.5 : 0.62 + ed.weight * 0.3)
+      const r = Math.min(nodeR(ed.a), nodeR(ed.b)) * (on ? 1 : 0.78)
+      const L = Math.hypot(b.x - a.x, b.y - a.y)
+      const mid = on ? 2.4 : ed.reason === 'episode' ? 0.7 : 0.9 + ed.weight * 0.9
+      linkSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r * 0.66, rm: mid, neck: Math.min(r * 1.75, L * 0.38) * 0.7, rgb })
+    }
+  }
+  if (clusterA > 0.01) {
+    for (const [key, n] of groupLinks) {
+      const [ga, gb] = key.split('|')
+      const A = lay.groups.find(g => g.id === ga), B = lay.groups.find(g => g.id === gb)
+      if (!A || !B) continue
+      const a = S(centroid(A.members, disp.current)), b = S(centroid(B.members, disp.current))
+      const r = (16 + Math.min(n, 8) * 3) * clusterA
+      const L = Math.hypot(b.x - a.x, b.y - a.y)
+      clusterSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r, rm: (1.2 + Math.min(n, 8) * 0.45) * clusterA, neck: Math.min(r * 2.5, L * 0.38), rgb: [190, 205, 250] })
+    }
+  }
+  const linkSpread = clamp(rimR * 0.5, 4, 60)
+  useLayoutEffect(() => {
+    if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3)
+    if (linkRef.current) drawField(linkRef.current, vp.W, vp.H, linkShapes, linkSpread, linkSegs, 2)
+  })
+
   const trail = epi ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []
 
   return (
     <div ref={rootRef} className={`myc lvl-${level.toLowerCase()} ${epi ? 'recall' : ''}`} style={{ ['--k' as any]: k }}>
-      <div className="myc-bg" style={{ backgroundPosition: `${c.x}px ${c.y}px`, backgroundSize: `${Math.max(24, 220 * k)}px ${Math.max(24, 220 * k)}px` }} onPointerDown={onBgDown} onPointerMove={onBgMove} onPointerUp={onBgUp} onDoubleClick={e => { const w = toWorld(e.clientX, e.clientY); fly({ k: k * 2, x: e.clientX - w.x * k * 2, y: e.clientY - w.y * k * 2 }, 500) }} />
+      <div className="myc-bg" onPointerDown={onBgDown} onPointerMove={onBgMove} onPointerUp={onBgUp} onDoubleClick={e => { const w = toWorld(e.clientX, e.clientY); waves.current?.ripple(e.clientX, e.clientY, 1); fly({ k: k * 2, x: e.clientX - w.x * k * 2, y: e.clientY - w.y * k * 2 }, 500) }}><WaveGrid ref={waves} cam={cam} /></div>
 
       <canvas ref={fieldRef} className="field" style={{ opacity: lerp(0.95, 0.42, itemA) }} />
+      <canvas ref={linkRef} className="field linkfield" style={{ opacity: itemA * 0.92, display: itemA > 0.01 ? undefined : 'none' }} />
 
       <svg className="links" width={vp.W} height={vp.H}>
         <defs>
           <filter id="mgoo" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="b" /><feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" /></filter>
         </defs>
-        {clusterA > 0.01 && (
-          <g filter="url(#mgoo)" style={{ opacity: clusterA * 0.75 }} className="gmembrane">
-            {groupLinks.map(([key, n]) => {
-              const [ga, gb] = key.split('|')
-              const A = lay.groups.find(g => g.id === ga), B = lay.groups.find(g => g.id === gb)
-              if (!A || !B) return null
-              const a = S(centroid(A.members, disp.current)), b = S(centroid(B.members, disp.current))
-              const r = 16 + Math.min(n, 8) * 3
-              return <path key={key} d={taper(a.x, a.y, b.x, b.y, r, r, 1.2 + Math.min(n, 8) * 0.45)} />
-            })}
-          </g>
-        )}
-        {itemA > 0.01 && (
-          <g style={{ opacity: itemA }} className="sockets">
-            {visible.map(e => { const d = pos(e.id) as Disp; if ((d.o ?? 0) > 0.3) return null; const p = S(d); const hot = selected === e.id || focused === e.id; return <circle key={e.id} cx={p.x} cy={p.y} r={rimR} style={{ fill: `hsl(${groupHue(e.id)} 85% ${hot ? 80 : 72}%)`, opacity: hot ? 0.95 : active ? 0.4 : 0.6 }} /> })}
-          </g>
-        )}
         <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
         {itemA > 0.01 && edges.map(ed => {
           if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return null
@@ -513,8 +588,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const cv = curve(a, b)
           const hue = groupHue(ed.a)
           return (
-            <g key={ed.id} className={`edge r-${ed.reason} ${on ? 'on' : ''}`} style={{ opacity: itemA * (on ? 1 : active ? 0.25 : 0.35 + ed.weight * 0.35), color: `hsl(${hue} 85% 72%)` }}>
-              <path d={taper(a.x, a.y, b.x, b.y, nodeR(ed.a) * (on ? 1 : 0.78), nodeR(ed.b) * (on ? 1 : 0.78), on ? 2.4 : ed.reason === 'episode' ? 0.55 : 0.7 + ed.weight * 0.9)} className="mem" />
+            <g key={ed.id} className={`edge r-${ed.reason} ${on ? 'on' : ''}`} style={{ opacity: itemA, color: `hsl(${hue} 85% 72%)` }}>
               <path d={cv.d} className="hit" onPointerEnter={() => setHoverEdge(ed.id)} onPointerLeave={() => setHoverEdge(null)}
                 onClick={() => { const from = active ?? ed.a; const to = from === ed.a ? ed.b : ed.a; openEntity(to, from) }}
                 onContextMenu={ev => { ev.preventDefault(); removeLink(ed) }} />
@@ -538,7 +612,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const [w, h] = sizeOf(e.id)
           const ww = lerp(D, w, o), hh = lerp(D, h, o)
           const z = isOpen ? 10 + open.indexOf(e.id) : selected === e.id ? 5 : 1
-          const nodeA = isOpen ? 1 : itemA
+          const nodeA = open.includes(e.id) ? 1 : Math.max(itemA, smooth(0, 0.5, o)) // fade, never pop
           if (nodeA < 0.01) return null
           return (
             <div key={e.id} data-entity={e.id} className={`node app-${e.app} ${isOpen ? 'is-open' : ''} ${focused === e.id ? 'focused' : ''} ${selected === e.id ? 'sel' : ''} ${pinned.has(e.id) ? 'pinned' : ''}`}
