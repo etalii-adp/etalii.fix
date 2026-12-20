@@ -3,10 +3,12 @@
 .myc-bg:active { cursor: grabbing; }
 .myc .links { position: absolute; inset: 0; pointer-events: none; }
 .myc .field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: auto; filter: blur(1.5px) saturate(1.15); }
-.membrane, .gmembrane { fill: url(#gold); }
-.membrane .dim { opacity: .35; }
-.membrane .hot { fill: #ffe7a6; }
-.gmembrane { fill: rgba(255, 226, 160, .75); }
+.gmembrane { fill: rgba(200, 215, 255, .55); }
+.edge .mem { fill: currentColor; stroke: none; }
+.edge.on .mem { filter: drop-shadow(0 0 6px currentColor); }
+.edge.r-copied, .edge.r-pasted { color: #f3c14b !important; }
+.edge.r-navigated { color: #66d4ff !important; }
+.edge.r-yours { color: #ffffff !important; }
 .myc .links { overflow: visible; }
 .myc .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .myc .labels { position: absolute; inset: 0; pointer-events: none; }
@@ -15,8 +17,6 @@
 .edge { transition: opacity .25s; }
 .edge .vis { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .edge.on .vis { stroke-width: 3.4; filter: drop-shadow(0 0 6px currentColor); }
-.edge.strong .vis { stroke: transparent !important; filter: none; }
-.edge.strong.r-copied .vis, .edge.strong.r-pasted .vis { stroke: #7a5200 !important; stroke-width: 1.4; }
 .edge .hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
 .edge.r-episode .vis { stroke-dasharray: 2 8; }
 .edge.r-yours .vis { stroke-dasharray: 14 6; stroke: #fff; }
@@ -31,7 +31,7 @@
 .trail g.cur text { fill: #1a1300; font-weight: 700; }
 
 /* nodes */
-.node { position: absolute; left: 0; top: 0; pointer-events: auto; transform-origin: 0 0; background: radial-gradient(circle at 32% 28%, hsla(var(--hue), 85%, 80%, .55), hsla(var(--hue), 70%, 42%, .35) 70%); border: 2px solid rgba(255, 228, 160, .7); box-shadow: 0 10px 40px -10px hsla(var(--hue), 80%, 50%, .7), inset 0 2px 8px rgba(255,255,255,.25); cursor: pointer; }
+.node { position: absolute; left: 0; top: 0; pointer-events: auto; transform-origin: 0 0; background: radial-gradient(circle at 32% 28%, hsla(var(--hue), 85%, 80%, .55), hsla(var(--hue), 70%, 42%, .35) 70%); border: 2px solid hsla(var(--hue), 90%, 80%, .55); box-shadow: 0 10px 40px -10px hsla(var(--hue), 80%, 50%, .7), inset 0 2px 8px rgba(255,255,255,.25); cursor: pointer; }
 .node.sel { border-color: #fff; box-shadow: 0 0 0 6px hsla(var(--hue), 90%, 70%, .35), 0 20px 50px -10px hsla(var(--hue), 80%, 50%, .9); }
 .node.is-open { background: #fafafa; border: 0; cursor: default; box-shadow: 0 0 0 calc(2px + 4px * var(--o)) hsla(var(--hue), 85%, 68%, .55), 0 40px 120px -20px rgba(0,0,0,.8); }
 .node.is-open.focused { box-shadow: 0 0 0 7px hsla(var(--hue), 90%, 70%, .85), 0 50px 140px -20px hsla(var(--hue), 80%, 30%, .9); }

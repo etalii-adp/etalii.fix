@@ -456,15 +456,9 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const spread = clamp(gooR * k * 1.05, 14, 140)
   useEffect(() => { if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread) })
 
-  // stretchy membrane links + golden sockets (item level)
+  // stretchy membrane links + sockets (item level)
   const rimR = (D / 2 + 13) * k
   const nodeR = (id: string) => { const o = (pos(id) as Disp).o ?? 0; if (o > 0.3) { const [w, h] = sizeOf(id); return Math.min(w, h) * k * 0.16 + rimR } return rimR }
-  const strong = (ed: Edge) => {
-    if (activeEdges.has(ed.id) || hoverEdge === ed.id) return true
-    if (ed.weight < 0.8 || !lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return false
-    const a = pos(ed.a), b = pos(ed.b)
-    return Math.hypot(a.x - b.x, a.y - b.y) * k < 520
-  }
 
   const groupLinks = useMemo(() => {
     const m = new Map<string, number>()
@@ -493,7 +487,6 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       <svg className="links" width={vp.W} height={vp.H}>
         <defs>
           <filter id="mgoo" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="b" /><feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" /></filter>
-          <radialGradient id="gold" cx="50%" cy="40%" r="75%"><stop offset="0" stopColor="#f6d27a" /><stop offset="1" stopColor="#b9862c" /></radialGradient>
         </defs>
         {clusterA > 0.01 && (
           <g filter="url(#mgoo)" style={{ opacity: clusterA * 0.75 }} className="gmembrane">
@@ -508,15 +501,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           </g>
         )}
         {itemA > 0.01 && (
-          <g filter="url(#mgoo)" style={{ opacity: itemA }} className="membrane">
-            {visible.map(e => { const d = pos(e.id) as Disp; if ((d.o ?? 0) > 0.3) return null; const p = S(d); return <circle key={e.id} cx={p.x} cy={p.y} r={rimR} className={selected === e.id || focused === e.id ? 'hot' : ''} /> })}
-            {edges.map(ed => {
-              if (!strong(ed) || !lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return null
-              const a = S(pos(ed.a)), b = S(pos(ed.b))
-              const on = activeEdges.has(ed.id) || hoverEdge === ed.id
-              const mid = on ? 2.6 : 0.9 + ed.weight * 1.2
-              return <path key={ed.id} d={taper(a.x, a.y, b.x, b.y, nodeR(ed.a) * (on ? 1 : 0.8), nodeR(ed.b) * (on ? 1 : 0.8), mid)} className={on ? 'hot' : active ? 'dim' : ''} />
-            })}
+          <g style={{ opacity: itemA }} className="sockets">
+            {visible.map(e => { const d = pos(e.id) as Disp; if ((d.o ?? 0) > 0.3) return null; const p = S(d); const hot = selected === e.id || focused === e.id; return <circle key={e.id} cx={p.x} cy={p.y} r={rimR} style={{ fill: `hsl(${groupHue(e.id)} 85% ${hot ? 80 : 72}%)`, opacity: hot ? 0.95 : active ? 0.4 : 0.6 }} /> })}
           </g>
         )}
         <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
@@ -527,8 +513,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const cv = curve(a, b)
           const hue = groupHue(ed.a)
           return (
-            <g key={ed.id} className={`edge r-${ed.reason} ${on ? 'on' : ''} ${strong(ed) ? 'strong' : ''}`} style={{ opacity: itemA * (on ? 1 : active ? 0.25 : 0.35 + ed.weight * 0.35), color: `hsl(${hue} 85% 72%)` }}>
-              <path d={cv.d} className="vis" markerEnd={ed.reason === 'navigated' || ed.reason === 'pasted' || ed.reason === 'copied' ? 'url(#arr)' : undefined} />
+            <g key={ed.id} className={`edge r-${ed.reason} ${on ? 'on' : ''}`} style={{ opacity: itemA * (on ? 1 : active ? 0.25 : 0.35 + ed.weight * 0.35), color: `hsl(${hue} 85% 72%)` }}>
+              <path d={taper(a.x, a.y, b.x, b.y, nodeR(ed.a) * (on ? 1 : 0.78), nodeR(ed.b) * (on ? 1 : 0.78), on ? 2.4 : ed.reason === 'episode' ? 0.55 : 0.7 + ed.weight * 0.9)} className="mem" />
               <path d={cv.d} className="hit" onPointerEnter={() => setHoverEdge(ed.id)} onPointerLeave={() => setHoverEdge(null)}
                 onClick={() => { const from = active ?? ed.a; const to = from === ed.a ? ed.b : ed.a; openEntity(to, from) }}
                 onContextMenu={ev => { ev.preventDefault(); removeLink(ed) }} />
