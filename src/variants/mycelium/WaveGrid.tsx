@@ -20,8 +20,6 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
   const cv = useRef<HTMLCanvasElement>(null)
   const ripples = useRef<Ripple[]>([])
   const mouse = useRef({ x: -9999, y: -9999, a: 0 })
-  const fillers = useRef(new Map<string, { x: number; y: number; tx: number; ty: number; dying: boolean; t0: number }>())
-  const lastT = useRef(0)
 
   useImperativeHandle(ref, () => ({
     ripple: (x, y, s = 1) => {
@@ -84,93 +82,68 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, W, H)
       const real = modeRef.current === 'voronoi' ? sites?.current() ?? [] : []
-      const ss: (Site & { fill?: boolean })[] = [...real]
-      const fl = fillers.current
-      const dt = Math.min(0.05, (now - (lastT.current || now)) / 1000)
-      lastT.current = now
       if (real.length >= 3) {
-        // extra cells where the canvas is empty: points on a jittered grid pinned to the world (so they
-        // travel with the canvas), kept only far enough from any item. New cells grow out of their
-        // nearest neighbour and retiring cells shrink back into it, so nothing pops.
+        // Voronoi: every item owns the patch of canvas closest to it. Empty areas get extra cells
+        // from a jittered grid pinned to the world, so they travel with the canvas. The grid's
+        // density follows the zoom; between two densities the two diagrams cross-fade gently,
+        // so cells never jump. Lines shared by both (around the items) stay put.
         const near = Delaunay.from(real, p => p.x, p => p.y)
         const c0 = cam.current
-        const toW = (x: number, y: number) => ({ x: (x - c0.x) / c0.k, y: (y - c0.y) / c0.k })
-        const ws = 2 ** Math.round(Math.log2(240 / c0.k)), st = ws * c0.k
-        const i0 = Math.floor((-60 - c0.x) / c0.k / ws) - 1, i1 = Math.ceil((W + 60 - c0.x) / c0.k / ws) + 1
-        const j0 = Math.floor((-60 - c0.y) / c0.k / ws) - 1, j1 = Math.ceil((H + 60 - c0.y) / c0.k / ws) + 1
-        const want = new Set<string>()
-        let hint = 0
-        if ((i1 - i0) * (j1 - j0) < 4000) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-          const h1 = hash(i, j, ws), h2 = hash(j + 17, i - 31, ws)
-          const wx = (i + 0.15 + 0.7 * h1) * ws, wy = (j + 0.15 + 0.7 * h2) * ws
-          const x = wx * c0.k + c0.x, y = wy * c0.k + c0.y
-          hint = near.find(x, y, hint)
-          const n = real[hint]
-          if (Math.hypot(n.x - x, n.y - y) < st * 0.8) continue
-          const key = `${ws}:${i}:${j}`
-          want.add(key)
-          const f = fl.get(key)
-          if (f) { f.tx = wx; f.ty = wy; f.dying = false }
-          else {
-            // born at the nearest existing cell centre (item or filler), then glides out
-            let bx = n.x, by = n.y, bd = Math.hypot(n.x - x, n.y - y)
-            for (const o of fl.values()) { if (o.dying) continue; const ox = o.x * c0.k + c0.x, oy = o.y * c0.k + c0.y, d = Math.hypot(ox - x, oy - y); if (d < bd) { bd = d; bx = ox; by = oy } }
-            const b = toW(bx + 0.5, by + 0.5)
-            fl.set(key, { x: b.x, y: b.y, tx: wx, ty: wy, dying: false, t0: now })
+        const lv = Math.log2(300 / c0.k), L0 = Math.floor(lv), fr = lv - L0
+        const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+        const wB = sm(0.2, 0.8, fr)
+        const build = (ws: number) => {
+          const ss: (Site & { fill?: boolean })[] = [...real]
+          const st = ws * c0.k
+          const i0 = Math.floor((-60 - c0.x) / c0.k / ws) - 1, i1 = Math.ceil((W + 60 - c0.x) / c0.k / ws) + 1
+          const j0 = Math.floor((-60 - c0.y) / c0.k / ws) - 1, j1 = Math.ceil((H + 60 - c0.y) / c0.k / ws) + 1
+          let hint = 0
+          if ((i1 - i0) * (j1 - j0) < 4000) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+            const x = ((i + 0.15 + 0.7 * hash(i, j, ws)) * ws) * c0.k + c0.x, y = ((j + 0.15 + 0.7 * hash(j + 17, i - 31, ws)) * ws) * c0.k + c0.y
+            hint = near.find(x, y, hint)
+            const n = real[hint]
+            if (Math.hypot(n.x - x, n.y - y) < st * 0.8) continue
+            ss.push({ x, y, hue: n.hue, fill: true })
           }
+          return ss
         }
-        const a = 1 - Math.exp(-dt * 3.2)
-        for (const [key, f] of fl) {
-          const sx = f.x * c0.k + c0.x, sy = f.y * c0.k + c0.y
-          if (!want.has(key)) {
-            // retiring: shrink into the nearest item's cell
-            const n = real[near.find(sx, sy)]
-            const t = toW(n.x, n.y); f.tx = t.x; f.ty = t.y; if (!f.dying) { f.dying = true; f.t0 = now }
-          }
-          const r = f.dying ? 1 - Math.exp(-dt * 5) : a
-          f.x += (f.tx - f.x) * r; f.y += (f.ty - f.y) * r
-          const nx = f.x * c0.k + c0.x, ny = f.y * c0.k + c0.y
-          if (f.dying && (Math.hypot((f.tx - f.x) * c0.k, (f.ty - f.y) * c0.k) < 3 || now - f.t0 > 1400)) { fl.delete(key); continue }
-          if (nx < -W || nx > 2 * W || ny < -H || ny > 2 * H) { if (f.dying) fl.delete(key); continue }
-          const n = real[near.find(nx, ny)]
-          if (Math.hypot(n.x - nx, n.y - ny) < 0.75) continue // coincident sites break the diagram
-          ss.push({ x: nx, y: ny, hue: n.hue, fill: true })
-        }
-      } else fl.clear()
-      if (ss.length >= 3) {
-        // Voronoi: every item owns the patch of canvas closest to it; the cells breathe on the
-        // same slow waves, bend away from the cursor and ripple like the grid does
-        const vor = Delaunay.from(ss, p => p.x, p => p.y).voronoi([-60, -60, W + 60, H + 60])
-        const NB = 6
-        const edges: Path2D[] = Array.from({ length: NB }, () => new Path2D())
-        for (let i = 0; i < ss.length; i++) {
-          const poly = vor.cellPolygon(i)
-          if (!poly) continue
-          const fill = new Path2D()
-          for (let j = 0; j < poly.length - 1; j++) {
-            const [x0, y0] = poly[j], [x1, y1] = poly[j + 1]
-            const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 36))
-            let prev: [number, number, number] | null = null
-            for (let q = 0; q <= n; q++) {
-              const u = q / n
-              const cur = disp(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u)
-              if (j === 0 && q === 0) fill.moveTo(cur[0], cur[1]); else fill.lineTo(cur[0], cur[1])
-              if (prev) { const e = edges[Math.min(NB - 1, Math.floor(Math.min(1, (prev[2] + cur[2]) / 2) * NB))]; e.moveTo(prev[0], prev[1]); e.lineTo(cur[0], cur[1]) }
-              prev = cur
+        const drawVor = (ss: (Site & { fill?: boolean })[], alpha: number) => {
+          const vor = Delaunay.from(ss, p => p.x, p => p.y).voronoi([-60, -60, W + 60, H + 60])
+          const NB = 6
+          const edges: Path2D[] = Array.from({ length: NB }, () => new Path2D())
+          ctx.globalAlpha = alpha
+          for (let i = 0; i < ss.length; i++) {
+            const poly = vor.cellPolygon(i)
+            if (!poly) continue
+            const fill = new Path2D()
+            for (let j = 0; j < poly.length - 1; j++) {
+              const [x0, y0] = poly[j], [x1, y1] = poly[j + 1]
+              const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 36))
+              let prev: [number, number, number] | null = null
+              for (let q = 0; q <= n; q++) {
+                const u = q / n
+                const cur = disp(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u)
+                if (j === 0 && q === 0) fill.moveTo(cur[0], cur[1]); else fill.lineTo(cur[0], cur[1])
+                if (prev) { const e = edges[Math.min(NB - 1, Math.floor(Math.min(1, (prev[2] + cur[2]) / 2) * NB))]; e.moveTo(prev[0], prev[1]); e.lineTo(cur[0], cur[1]) }
+                prev = cur
+              }
             }
+            fill.closePath()
+            // a faint tint of the cell's cluster colour, a little stronger near its centre
+            const c = ss[i]
+            const gr = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, Math.min(420, Math.max(W, H) / 3))
+            gr.addColorStop(0, `hsla(${c.hue}, 70%, 55%, ${c.fill ? 0.03 : 0.075})`)
+            gr.addColorStop(1, `hsla(${c.hue}, 70%, 50%, ${c.fill ? 0.012 : 0.018})`)
+            ctx.fillStyle = gr
+            ctx.fill(fill)
           }
-          fill.closePath()
-          // a faint tint of the cell's cluster colour, a little stronger near its centre
-          const c = ss[i]
-          const gr = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, Math.min(420, Math.max(W, H) / 3))
-          gr.addColorStop(0, `hsla(${c.hue}, 70%, 55%, ${c.fill ? 0.03 : 0.075})`)
-          gr.addColorStop(1, `hsla(${c.hue}, 70%, 50%, ${c.fill ? 0.012 : 0.018})`)
-          ctx.fillStyle = gr
-          ctx.fill(fill)
+          ctx.lineWidth = 1
+          ctx.lineJoin = 'round'
+          for (let i = 0; i < NB; i++) { ctx.strokeStyle = `rgba(170,190,255,${0.09 + (i / (NB - 1)) * 0.3})`; ctx.stroke(edges[i]) }
+          ctx.globalAlpha = 1
         }
-        ctx.lineWidth = 1
-        ctx.lineJoin = 'round'
-        for (let i = 0; i < NB; i++) { ctx.strokeStyle = `rgba(170,190,255,${0.09 + (i / (NB - 1)) * 0.3})`; ctx.stroke(edges[i]) }
+        if (wB < 0.999) drawVor(build(2 ** L0), 1 - wB)
+        if (wB > 0.001) drawVor(build(2 ** (L0 + 1)), wB)
         raf = requestAnimationFrame(draw)
         return
       }
