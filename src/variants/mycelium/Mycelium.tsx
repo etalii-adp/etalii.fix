@@ -28,6 +28,8 @@ import { Hud } from './Hud'
 import './mycelium.css'
 
 const D = 124 // blob diameter in world units
+// fixed stacking order of line types, back to front; lines of one type form one layer
+const REASON_Z: Record<LinkReason, number> = { episode: 0, place: 1, person: 2, shared: 3, mentions: 4, about: 5, reply: 6, attachment: 7, navigated: 8, copied: 9, pasted: 9, yours: 10 }
 const MAX_OPEN = 4
 const ELEMENT_SIZE: [number, number] = [1760, 1080]
 
@@ -596,7 +598,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const areaA = 1 - smooth(0.06, 0.09, k)
   const level = epi ? 'Recall' : elementMode ? 'Elements' : focused && k > 0.45 ? 'Apps' : k >= 0.26 ? 'Items' : k >= 0.075 ? 'Clusters' : 'Areas'
   const S = (p: P) => ({ x: p.x * k + c.x, y: p.y * k + c.y })
-  const active = hoverEdge ? null : (selected ?? focused)
+  // focus (selected/open item) and hover are two separate highlights; hovering never clears the focus one
+  const active = selected ?? focused
   const activeEdges = new Set(active ? neighbours(active, edges).map(n => n.edge.id) : [])
   const gooR = 72 * Math.max(1, 0.42 / k)
   const pos = (id: string) => disp.current.get(id) ?? lay.pos.get(id) ?? { x: 0, y: 0, o: 0 }
@@ -702,15 +705,17 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       if (showJ && cb && panelSet.has(ed.b) && !panelSet.has(ed.a) && ((pos(ed.b) as Disp).o ?? 0) > 0.9) addJunction({ edge: ed, panel: ed.b, other: ed.a, x: cb.x, y: cb.y, ang: Math.atan2(a.y - b.y, a.x - b.x) }, cb.side)
       if (ca) a = ca
       if (cb) b = cb
-      const on = activeEdges.has(ed.id) || hoverEdge === ed.id
+      const on = activeEdges.has(ed.id), hov = hoverEdge === ed.id
       const base = REASON_RGB[ed.reason] ?? hslToRgb(groupHue(ed.a), 85, 72)
-      const rgb = shade(base, on ? 1.15 : (active || hoverEdge) ? 0.42 : 0.62 + ed.weight * 0.3)
-      const r = Math.min(nodeR(ed.a), nodeR(ed.b)) * (on ? 1 : 0.78)
+      const lit = shade(base, on ? 1.15 : active ? 0.42 : 0.62 + ed.weight * 0.3)
+      // hover: a whiter, thicker line, independent of what is focused
+      const rgb: [number, number, number] = hov ? [lerp(lit[0], 255, 0.55), lerp(lit[1], 255, 0.55), lerp(lit[2], 255, 0.55)] : lit
+      const r = Math.min(nodeR(ed.a), nodeR(ed.b)) * (on || hov ? 1 : 0.78)
       const L = Math.hypot(b.x - a.x, b.y - a.y)
-      const mid = on ? 2.4 : ed.reason === 'episode' ? 0.7 : 0.9 + ed.weight * 0.9
+      const mid = hov ? 3.6 : on ? 2.4 : ed.reason === 'episode' ? 0.7 : 0.9 + ed.weight * 0.9
       const ia = nodeIndex.get(ed.a), ib = nodeIndex.get(ed.b)
       if (ia === undefined || ib === undefined) continue
-      linkSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r * 0.66, rm: mid, neck: Math.min(r * 1.75, L * 0.38) * 0.7, rgb, a: ia, b: ib })
+      linkSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r * 0.66, rm: mid, neck: Math.min(r * 1.75, L * 0.38) * 0.7, rgb, a: ia, b: ib, z: REASON_Z[ed.reason] }) // permanent: focus and hover never reorder lines
     }
   }
   if (clusterA > 0.01) {
@@ -724,6 +729,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       clusterSegs.push({ x: a.x, y: a.y, x2: b.x, y2: b.y, re: r, rm: (1.2 + Math.min(n, 8) * 0.45) * clusterA, neck: Math.min(r * 2.5, L * 0.38), rgb: [190, 205, 250] })
     }
   }
+  linkSegs.sort((p, q) => (p.z ?? 0) - (q.z ?? 0)) // fixed layer order: one layer per line type
   const linkSpread = clamp(rimR * 0.38, 4, 44)
   useLayoutEffect(() => {
     // on the graphics card when possible (WebGL2); the JavaScript version is the fallback
@@ -745,7 +751,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           <filter id="mgoo" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="b" /><feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" /></filter>
         </defs>
         <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
-        {itemA > 0.01 && edges.map(ed => {
+        {itemA > 0.01 && [...edges].sort((p, q) => REASON_Z[p.reason] - REASON_Z[q.reason]).map(ed => {
           if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return null
           if (elementMode && (ed.a === elementMode || ed.b === elementMode)) return null
           if (edgeHidden(ed)) return null
@@ -758,7 +764,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
               <path d={cv.d} className="hit" onPointerEnter={() => setHoverEdge(ed.id)} onPointerLeave={() => setHoverEdge(null)}
                 onClick={() => { const from = active ?? ed.a; const to = from === ed.a ? ed.b : ed.a; openEntity(to, from) }}
                 onContextMenu={ev => { ev.preventDefault(); removeLink(ed) }} />
-              {on && <foreignObject x={cv.mid.x - 90} y={cv.mid.y - 13} width="180" height="26"><div className="edge-label">{ed.label ?? REASON_LABEL[ed.reason]}{ed.user ? ' · yours' : ''}</div></foreignObject>}
+              {on && <foreignObject x={cv.mid.x - 90} y={cv.mid.y - 13} width="180" height="26"><div className={`edge-label ${hoverEdge === ed.id ? 'hov' : ''}`}>{ed.label ?? REASON_LABEL[ed.reason]}{ed.user ? ' · yours' : ''}</div></foreignObject>}
             </g>
           )
         })}

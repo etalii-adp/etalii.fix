@@ -144,23 +144,36 @@ void main() {
   o = vec4(texelFetch(uSegs, ivec2(2, vI), 0).rgb, v);
   gl_FragDepth = 1.0 - clamp(v / 8.0, 0.0, 1.0);
 }`
+// link field, pass 3: the same lines composited over each other in a fixed order (by type),
+// so lines of one type sit together in their own layer
+const FS_LINE_OVER = FS_HEAD + `
+flat in int vI; out vec4 o;
+void main() {
+  float u, neck;
+  float v = segK(px(), vI, 0, true, u, neck);
+  float al = smoothstep(0.16, 0.62, v) * 220.0 / 255.0;
+  if (al <= 0.0) discard;
+  o = vec4(texelFetch(uSegs, ivec2(2, vI), 0).rgb * al, al);
+}`
 const FS_LCOMB = `#version 300 es
 precision highp float;
-uniform sampler2D uA; uniform sampler2D uB;
+uniform sampler2D uA; uniform sampler2D uB; uniform sampler2D uN;
 out vec4 o;
 float sm(float a, float z, float x) { return smoothstep(a, z, x); }
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 A = texelFetch(uA, ip, 0), B = texelFetch(uB, ip, 0);
+  vec4 layered = texelFetch(uN, ip, 0);
   float bf = A.a, lf = B.a, f = max(bf, lf);
-  if (f < 0.16) { o = vec4(0); return; }
+  if (f < 0.16) { o = layered; return; }
   vec3 c = A.rgb;
   if (lf > 0.0) {
     float s = bf <= 0.0 ? 0.0 : max(sm(0.3, 0.75, bf), sm(-0.35, 0.35, bf - lf));
     c = B.rgb + (A.rgb - B.rgb) * s;
   }
   float al = sm(0.16, 0.62, f) * 220.0 / 255.0;
-  o = vec4(c * al, al);
+  // away from any node's goo, the lines show in their layer order
+  o = mix(layered, vec4(c * al, al), sm(0.02, 0.25, bf));
 }`
 
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
@@ -371,8 +384,18 @@ export function drawLinkFieldGL(cv: HTMLCanvasElement, W: number, H: number, nod
     gl.uniform1i(pl.u.uThin, 1)
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sg.length)
   }
+  const C = g.target('lC')
+  g.begin(C, false)
+  if (sg.length) {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    const po = g.prog('lineOver', VS_SEG, FS_LINE_OVER)
+    g.common(po, W, H, spread, SC)
+    gl.uniform1i(po.u.uThin, 1)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sg.length)
+    gl.disable(gl.BLEND)
+  }
   const pc = g.prog('lcomb', VS_FULL, FS_LCOMB)
-  g.combine(pc, [A.tex[0], B.tex[0]], ['uA', 'uB'])
+  g.combine(pc, [A.tex[0], B.tex[0], C.tex[0]], ['uA', 'uB', 'uN'])
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
   gl.drawArrays(gl.TRIANGLES, 0, 6)
   return true

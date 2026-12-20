@@ -222,3 +222,4 @@
 .myc .jopt:hover .mini i.new { background: hsl(var(--hue) 95% 76%); }
 @keyframes jIn { from { opacity: 0; scale: .6; } }
 @keyframes jOpt { from { opacity: 0; translate: 0 0; scale: .3; } }
+.edge-label.hov { background: #fff; color: #0a0e1e; border-color: #fff; font-weight: 600; box-shadow: 0 0 14px rgba(255,255,255,.45); }

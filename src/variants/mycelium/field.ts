@@ -138,7 +138,7 @@ export function drawField(cv: HTMLCanvasElement, W: number, H: number, shapes: F
 // Lines never add to the goo of a node they merely pass, nodes never merge with each other, and
 // lines are combined with each other by max, so crossings stay clean.
 
-export interface LinkSeg extends FieldSeg { a: number; b: number }
+export interface LinkSeg extends FieldSeg { a: number; b: number; z?: number }
 
 type LBuf = { w: number; h: number; BF: Float32Array; BR: Float32Array; BG: Float32Array; BB: Float32Array; LF: Float32Array; LC: Int32Array; img: ImageData }
 const lbufs = new WeakMap<HTMLCanvasElement, LBuf>()
