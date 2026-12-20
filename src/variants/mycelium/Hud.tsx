@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { History20Regular, Keyboard20Regular, SignOut20Regular, FullScreenMaximize20Regular } from '@fluentui/react-icons'
+import { History20Regular, Keyboard20Regular, SignOut20Regular, FullScreenMaximize20Regular, Settings20Regular } from '@fluentui/react-icons'
+import type { BgMode } from './WaveGrid'
 import type { PersonaId } from '../../bricks/data/types'
 import { personaById } from '../../bricks/data/world'
 import { Avatar, fmt } from '../../bricks/ui'
@@ -10,12 +11,13 @@ const LENSES: [Lens, string][] = [['areas', 'Life areas'], ['people', 'People'],
 
 interface Props {
   persona: PersonaId; level: string; lens: Lens; setLens: (l: Lens) => void; k: number; now: string
-  onLevel: (l: string) => void; onRecall: () => void; onHelp: () => void; onLogout: () => void; help: boolean; openCount: number
+  onLevel: (l: string) => void; onRecall: () => void; bg: BgMode; setBg: (m: BgMode) => void; onHelp: () => void; onLogout: () => void; help: boolean; openCount: number
 }
 
-export function Hud({ persona, level, lens, setLens, now, onLevel, onRecall, onHelp, onLogout, help }: Props) {
+export function Hud({ persona, level, lens, setLens, now, onLevel, onRecall, bg, setBg, onHelp, onLogout, help }: Props) {
   const me = personaById(persona)
   const [menu, setMenu] = useState(false)
+  const [settings, setSettings] = useState(false)
   return (
     <>
       <div className="hud-me" onClick={() => setMenu(m => !m)}>
@@ -38,7 +40,19 @@ export function Hud({ persona, level, lens, setLens, now, onLevel, onRecall, onH
         {LEVELS.map(l => <button key={l} className={level === l ? 'on' : ''} onClick={() => onLevel(l)}><i />{l}</button>)}
         <hr />
         <button className={level === 'Recall' ? 'on recall' : 'recall'} onClick={onRecall}><History20Regular /> Recall</button>
+        <button className={settings ? 'on' : ''} onClick={() => setSettings(s => !s)}><Settings20Regular /> Settings</button>
       </nav>
+      {settings && (
+        <div className="hud-settings" onPointerDown={e => e.stopPropagation()}>
+          <h6>Settings</h6>
+          <label>Background</label>
+          <div className="seg">
+            <button className={bg === 'grid' ? 'on' : ''} onClick={() => setBg('grid')}><span className="sw sw-grid" />Wave grid</button>
+            <button className={bg === 'voronoi' ? 'on' : ''} onClick={() => setBg('voronoi')}><span className="sw sw-vor" />Voronoi</button>
+          </div>
+          <p>{bg === 'voronoi' ? 'Each item owns the patch of canvas closest to it. The cells follow the items as they move.' : 'A faint grid drifting on slow waves.'}</p>
+        </div>
+      )}
 
       <div className="hud-hint" onClick={onHelp}>
         <Keyboard20Regular />

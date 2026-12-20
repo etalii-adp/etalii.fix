@@ -17,7 +17,7 @@ import { ENTITY_PHOTO } from '../../bricks/ui/photos'
 import { buildChanges, type Change, type ChangeKind } from '../../bricks/data/changes'
 import { createdAt } from '../../bricks/data/graph'
 type TL = Visit & { kind?: ChangeKind; block?: string }
-import { WaveGrid, type WaveGridHandle } from './WaveGrid'
+import { WaveGrid, type WaveGridHandle, type BgMode, type Site } from './WaveGrid'
 import { drawField, drawLinkField, hslToRgb, type FieldShape, type FieldSeg, type LinkSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
 import { drawFieldGL, drawLinkFieldGL } from './gl'
@@ -109,6 +109,10 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const cam = useRef<Cam>({ x: vp.W / 2, y: vp.H / 2, k: 0.1 })
   const flight = useRef<{ from: Cam; to: Cam; t0: number; dur: number } | null>(null)
   const waves = useRef<WaveGridHandle>(null)
+  // background style (a setting): the wave grid, or Voronoi cells around the items
+  const [bg, setBgState] = useState<BgMode>(() => (localStorage.getItem('etalii.bg') === 'voronoi' ? 'voronoi' : 'grid'))
+  const setBg = (m: BgMode) => { setBgState(m); try { localStorage.setItem('etalii.bg', m) } catch { /* private mode */ } }
+  const sitesRef = useRef<() => Site[]>(() => [])
   const lastWheelRipple = useRef(0)
   const rippleAt = (p: { x: number; y: number } | undefined, strength = 1) => {
     if (!p) return
@@ -116,6 +120,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     waves.current?.ripple(p.x * c.k + c.x, p.y * c.k + c.y, strength)
   }
   const carry = useRef<{ id: string; from: P; to: P; c0: Cam; t0: number; dur: number } | null>(null)
+  const zoomTo = useRef<{ k: number; ax: number; ay: number; wx: number; wy: number } | null>(null)
+  const lastTick = useRef(0)
   const [, setFrame] = useState(0)
   const committed = useRef(true)
   useLayoutEffect(() => { committed.current = true })
@@ -146,6 +152,18 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     let raf = 0
     const tick = (now: number) => {
       let moving = false
+      const dt = Math.min(0.05, (now - (lastTick.current || now)) / 1000)
+      lastTick.current = now
+      const z = zoomTo.current
+      if (z && !flight.current) {
+        // ease the zoom in log space, keeping the point under the cursor fixed
+        const c0 = cam.current
+        const a = 1 - Math.exp(-dt * 11)
+        let k = Math.exp(lerp(Math.log(c0.k), Math.log(z.k), a))
+        if (Math.abs(Math.log(k / z.k)) < 0.002) { k = z.k; zoomTo.current = null }
+        cam.current = { k, x: z.ax - z.wx * k, y: z.ay - z.wy * k }
+        moving = true
+      } else if (z) zoomTo.current = null
       const f = flight.current
       if (f) {
         const t = clamp((now - f.t0) / f.dur, 0, 1)
@@ -523,11 +541,15 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       }
       e.preventDefault()
       flight.current = null
+      // wheel steps add up to a zoom target; the animation loop glides towards it, so zooming
+      // feels continuous instead of jumping a notch per wheel click
       const c = cam.current
-      const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012))
-      const k = clamp(c.k * f, 0.025, 3.2)
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY
+      const f = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0016))
+      const z0 = zoomTo.current
+      const k = clamp((z0?.k ?? c.k) * f, 0.025, 3.2)
       const w = toWorld(e.clientX, e.clientY)
-      cam.current = { k, x: e.clientX - w.x * k, y: e.clientY - w.y * k }
+      zoomTo.current = { k, ax: e.clientX, ay: e.clientY, wx: w.x, wy: w.y }
       // deep zoom: past the app, into its elements (documents only)
       if (focused && byId.get(focused)?.app === 'editor') {
         const fitK = camFor(winRect(focused), vp.W, vp.H, 0.86).k
@@ -548,6 +570,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const onBgDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
     flight.current = null
+    zoomTo.current = null
     panning.current = { sx: e.clientX, sy: e.clientY, cx: cam.current.x, cy: cam.current.y }
     ;(e.target as Element).setPointerCapture(e.pointerId)
   }
@@ -603,6 +626,19 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const activeEdges = new Set(active ? neighbours(active, edges).map(n => n.edge.id) : [])
   const gooR = 72 * Math.max(1, 0.42 / k)
   const pos = (id: string) => disp.current.get(id) ?? lay.pos.get(id) ?? { x: 0, y: 0, o: 0 }
+  sitesRef.current = () => {
+    const c0 = cam.current, out: Site[] = [], seen = new Set<string>()
+    for (const e of visible) {
+      if (hiddenAt?.has(e.id)) continue
+      const d = disp.current.get(e.id) ?? lay.pos.get(e.id)
+      if (!d) continue
+      const x = d.x * c0.k + c0.x, y = d.y * c0.k + c0.y, key = `${Math.round(x)}:${Math.round(y)}`
+      if (seen.has(key)) continue // coincident sites break the diagram
+      seen.add(key)
+      out.push({ x, y, hue: groupHue(e.id) })
+    }
+    return out
+  }
   const dsz = (id: string): [number, number] => { const d = disp.current.get(id); if (d?.w !== undefined && d.h !== undefined) return [d.w, d.h]; return sizeOf(id) }
 
   // panels the user can see right now: the split layout, or loose open windows on screen
@@ -741,7 +777,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
 
   return (
     <div ref={rootRef} className={`myc lvl-${level.toLowerCase()} ${epi ? 'recall' : ''}`} style={{ ['--k' as any]: k }}>
-      <div className="myc-bg" onPointerDown={onBgDown} onPointerMove={onBgMove} onPointerUp={onBgUp} onDoubleClick={e => { const w = toWorld(e.clientX, e.clientY); waves.current?.ripple(e.clientX, e.clientY, 1); fly({ k: k * 2, x: e.clientX - w.x * k * 2, y: e.clientY - w.y * k * 2 }, 500) }}><WaveGrid ref={waves} cam={cam} /></div>
+      <div className="myc-bg" onPointerDown={onBgDown} onPointerMove={onBgMove} onPointerUp={onBgUp} onDoubleClick={e => { const w = toWorld(e.clientX, e.clientY); waves.current?.ripple(e.clientX, e.clientY, 1); fly({ k: k * 2, x: e.clientX - w.x * k * 2, y: e.clientY - w.y * k * 2 }, 500) }}><WaveGrid ref={waves} cam={cam} mode={bg} sites={sitesRef} /></div>
 
       <canvas ref={fieldRef} className="field" style={{ opacity: lerp(0.95, 0.42, itemA) }} />
       <canvas ref={linkRef} className="field linkfield" style={{ opacity: itemA * 0.92, display: itemA > 0.01 ? undefined : 'none' }} />
@@ -885,7 +921,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           if (l === 'Elements') { const t = focused && byId.get(focused)?.app === 'editor' ? focused : visible.find(e => e.app === 'editor')?.id; if (t) { openEntity(t); setElementMode(t); pendingFly.current = t } }
           if (l === 'Recall') epiOpen()
         }}
-        onRecall={() => epiOpen()} onHelp={() => setHelp(h => !h)} onLogout={onLogout} help={help} openCount={open.length} />
+        onRecall={() => epiOpen()} bg={bg} setBg={setBg} onHelp={() => setHelp(h => !h)} onLogout={onLogout} help={help} openCount={open.length} />
 
       <div className="toasts">{toasts.map(t => <div key={t.id} className="toast"><LinkMultiple20Regular /> {t.text}{t.undo && <button onClick={() => { t.undo!(); setToasts(x => x.filter(y => y.id !== t.id)) }}>Undo</button>}</div>)}</div>
     </div>

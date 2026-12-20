@@ -2,12 +2,18 @@
 // aside, and opening, closing or zooming sends a ripple through it like a pebble in water.
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import type { Cam } from './anim'
+import { Delaunay } from 'd3-delaunay'
+
+export type BgMode = 'grid' | 'voronoi'
+export interface Site { x: number; y: number; hue: number }
 
 export interface WaveGridHandle { ripple: (x: number, y: number, strength?: number) => void }
 
 interface Ripple { x: number; y: number; t0: number; s: number }
 
-export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam } }>(function WaveGrid({ cam }, ref) {
+export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode?: BgMode; sites?: { current: () => Site[] } }>(function WaveGrid({ cam, mode = 'grid', sites }, ref) {
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   const cv = useRef<HTMLCanvasElement>(null)
   const ripples = useRef<Ripple[]>([])
   const mouse = useRef({ x: -9999, y: -9999, a: 0 })
@@ -72,6 +78,44 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam } }>(fu
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, W, H)
+      const ss = modeRef.current === 'voronoi' ? sites?.current() ?? [] : []
+      if (ss.length >= 3) {
+        // Voronoi: every item owns the patch of canvas closest to it; the cells breathe on the
+        // same slow waves, bend away from the cursor and ripple like the grid does
+        const vor = Delaunay.from(ss, p => p.x, p => p.y).voronoi([-60, -60, W + 60, H + 60])
+        const NB = 6
+        const edges: Path2D[] = Array.from({ length: NB }, () => new Path2D())
+        for (let i = 0; i < ss.length; i++) {
+          const poly = vor.cellPolygon(i)
+          if (!poly) continue
+          const fill = new Path2D()
+          for (let j = 0; j < poly.length - 1; j++) {
+            const [x0, y0] = poly[j], [x1, y1] = poly[j + 1]
+            const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 36))
+            let prev: [number, number, number] | null = null
+            for (let q = 0; q <= n; q++) {
+              const u = q / n
+              const cur = disp(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u)
+              if (j === 0 && q === 0) fill.moveTo(cur[0], cur[1]); else fill.lineTo(cur[0], cur[1])
+              if (prev) { const e = edges[Math.min(NB - 1, Math.floor(Math.min(1, (prev[2] + cur[2]) / 2) * NB))]; e.moveTo(prev[0], prev[1]); e.lineTo(cur[0], cur[1]) }
+              prev = cur
+            }
+          }
+          fill.closePath()
+          // a faint tint of the cell's cluster colour, a little stronger near its centre
+          const c = ss[i]
+          const gr = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, Math.min(420, Math.max(W, H) / 3))
+          gr.addColorStop(0, `hsla(${c.hue}, 70%, 55%, 0.075)`)
+          gr.addColorStop(1, `hsla(${c.hue}, 70%, 50%, 0.018)`)
+          ctx.fillStyle = gr
+          ctx.fill(fill)
+        }
+        ctx.lineWidth = 1
+        ctx.lineJoin = 'round'
+        for (let i = 0; i < NB; i++) { ctx.strokeStyle = `rgba(170,190,255,${0.09 + (i / (NB - 1)) * 0.3})`; ctx.stroke(edges[i]) }
+        raf = requestAnimationFrame(draw)
+        return
+      }
       // grid spacing follows the zoom, folded into a comfortable on-screen range
       const k = cam.current.k
       let s = 220 * k

@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@fluentui/react-icons": "^2.0.348",
+    "@types/d3-delaunay": "^6.0.4",
+    "d3-delaunay": "^6.0.6",
     "d3-force": "^3.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
