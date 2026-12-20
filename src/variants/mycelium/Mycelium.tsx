@@ -88,6 +88,8 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const e = byId.get(id)
     return e ? APP_SIZE[e.app] : [D, D]
   }, [byId, elementMode, tiling])
+  const navState = useRef({ open, tiling, elementMode, selected, title: (id: string) => byId.get(id)?.title ?? id })
+  navState.current = { open, tiling, elementMode, selected, title: (id: string) => byId.get(id)?.title ?? id }
   const sizeRef = useRef(sizeOf)
   sizeRef.current = sizeOf
 
@@ -145,7 +147,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const r = bounds(ps, 420)
     cam.current = camFor({ x: r.x - r.w * 2, y: r.y - r.h * 2, w: r.w * 5, h: r.h * 5 }, vp.W, vp.H)
     for (const [id, p] of lay.pos) disp.current.set(id, { x: p.x * 0.3, y: p.y * 0.3, o: 0 })
-    setTimeout(() => fitAll(1800), 60)
+    setTimeout(() => { fitAll(1800); record({ kind: 'zoom' }) }, 60)
   }, [lay, vp, fitAll])
 
   useEffect(() => {
@@ -194,6 +196,21 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         else { d.w = tw; d.h = th }
         d.x = nx; d.y = ny; d.o = Math.abs(no - to) < 0.002 ? to : no
       }
+      // a navigation step is recorded when the camera rests
+      const pr = pendingRecord.current
+      if (pr && now - (pr.t ?? 0) > 300 && !flight.current && !zoomTo.current && !carry.current && !panning.current) {
+        pendingRecord.current = null
+        const st = navState.current, c1 = { ...cam.current }, h = hist.current
+        const cur = h.stack[h.i]
+        const lvl = levelOf(c1.k, st)
+        const label = pr.kind === 'open' ? `opened “${st.title(pr.id!)}”` : pr.kind === 'close' ? `closed “${st.title(pr.id!)}”` : pr.kind === 'split' ? `${pr.label!.toLowerCase()}: “${st.title(pr.id!)}”` : `zoomed to ${lvl}`
+        const same = cur && cur.open.join() === st.open.join() && cur.elementMode === st.elementMode && (cur.tiling?.ids.join() ?? '') === (st.tiling?.ids.join() ?? '')
+        const camMoved = !cur || Math.abs(Math.log(c1.k / cur.cam.k)) > 0.3 || Math.hypot((vp.W / 2 - c1.x) / c1.k - (vp.W / 2 - cur.cam.x) / cur.cam.k, (vp.H / 2 - c1.y) / c1.k - (vp.H / 2 - cur.cam.y) / cur.cam.k) * c1.k > vp.W * 0.35
+        if (!same || camMoved) {
+          h.stack = [...h.stack.slice(0, h.i + 1), { cam: c1, open: [...st.open], tiling: st.tiling, elementMode: st.elementMode, selected: st.selected, label }].slice(-120)
+          h.i = h.stack.length - 1
+        }
+      }
       // only ask for a new frame once the previous one is on screen; queuing renders faster than they
       // commit would keep restarting React's work and starve other updates (e.g. opening an item)
       if ((moving || dirty.current) && committed.current) { committed.current = false; dirty.current = false; setFrame(x => x + 1) }
@@ -211,7 +228,13 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   }, [lay, sizeOf])
 
   // ── history (spatial back / forward) ─────────────────────────────────────
-  const hist = useRef<{ stack: string[]; i: number }>({ stack: [], i: -1 })
+  // the navigation sequence: every open, close, split and zoom becomes a step you can go back to.
+  // A step is recorded once the camera has come to rest, as a snapshot of the whole view.
+  type View = { cam: Cam; open: string[]; tiling: Tiling | null; elementMode: string | null; selected: string | null; label: string }
+  const hist = useRef<{ stack: View[]; i: number }>({ stack: [], i: -1 })
+  const pendingRecord = useRef<{ kind: 'open' | 'close' | 'split' | 'zoom'; id?: string; label?: string; t?: number } | null>(null)
+  const record = (r: NonNullable<typeof pendingRecord.current>) => { if (!(r.kind === 'zoom' && pendingRecord.current && pendingRecord.current.kind !== 'zoom')) pendingRecord.current = { ...r, t: performance.now() } }
+  const levelOf = (k: number, st: { open: string[]; elementMode: string | null }) => st.elementMode ? 'Elements' : st.open.length && k > 0.45 ? 'Apps' : k >= 0.26 ? 'Items' : k >= 0.075 ? 'Clusters' : 'Areas'
 
   // ── opening, travelling, linking ────────────────────────────────────────
   const openEntity = useCallback((id: string, from?: string, reason?: LinkReason, opts: { noHistory?: boolean } = {}) => {
@@ -239,7 +262,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         setOpen(o => [...o.filter(x => x !== from && x !== id), id])
         rippleAt({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, 0.8)
         setSelected(id)
-        if (!opts.noHistory) { const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), id]; h.i = h.stack.length - 1 }
+        if (!opts.noHistory) record({ kind: 'open', id })
         setSessionVisits(v => (v.at(-1)?.id === id ? v : [...v, { t: nowIso(), id, what: 'Opened just now', who: persona }]))
         return
       }
@@ -263,11 +286,12 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     rippleAt(disp.current.get(id) ?? lay.pos.get(id) ?? spawn.current.get(id), 1)
     setSelected(id)
     setElementMode(m => (m === id ? m : null))
-    if (!opts.noHistory) { const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), id]; h.i = h.stack.length - 1 }
+    if (!opts.noHistory) record({ kind: 'open', id })
     setSessionVisits(v => (v.at(-1)?.id === id ? v : [...v, { t: nowIso(), id, what: 'Opened just now', who: persona }]))
     if (!carryOver) pendingFly.current = id
   }, [world, revealed, lay, sizeOf, edges, toast, persona, open, tiling])
   const pendingFly = useRef<string | null>(null)
+  const [navTick, setNavTick] = useState(0)
   const pendingCarry = useRef<{ id: string; from: P } | null>(null)
   useEffect(() => {
     const pc = pendingCarry.current
@@ -288,7 +312,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const extra = 520 / k0
       flyRect({ x: r.x, y: r.y, w: r.w + extra, h: r.h }, fill)
     }
-  }, [lay, flyRect, winRect, elementMode, vp])
+  }, [lay, flyRect, winRect, elementMode, vp, navTick])
 
   // the element level is its own depth: frame the whole layer whenever it opens or its layout settles
   useEffect(() => {
@@ -319,7 +343,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     setSelected(newId)
     setElementMode(null)
     setJmenu(null); setHoverEdge(null)
-    const h = hist.current; h.stack = [...h.stack.slice(0, h.i + 1), newId]; h.i = h.stack.length - 1
+    record({ kind: 'split', id: newId, label: opt.label })
     setSessionVisits(v => [...v, { t: nowIso(), id: newId, what: `Opened beside other panels (${opt.label.toLowerCase()})`, who: persona }])
     const i = ids.indexOf(newId), r = slotRect(ws, opt.tpl, i)
     rippleAt({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, 1)
@@ -331,6 +355,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
 
   const collapse = useCallback((id: string) => {
     rippleAt(disp.current.get(id), 0.8)
+    record({ kind: 'close', id })
     if (tiling?.ids.includes(id)) {
       const rest = tiling.ids.filter(x => x !== id)
       setOpen(o => o.filter(x => x !== id))
@@ -348,9 +373,19 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const h = hist.current
     const i = h.i + dir
     if (i < 0 || i >= h.stack.length) { toast(dir < 0 ? 'Start of your trail' : 'End of your trail'); return }
+    // restore the whole view: open panels, split layout, element level, selection and camera
+    const from = h.stack[h.i], v = h.stack[i]
     h.i = i
-    openEntity(h.stack[i], undefined, undefined, { noHistory: true })
-  }, [openEntity, toast])
+    pendingRecord.current = null
+    setOpen(v.open); setTiling(v.tiling); setElementMode(v.elementMode); setSelected(v.selected)
+    zoomTo.current = null; carry.current = null
+    // panels may have settled elsewhere since, so frame them again; a plain zoom step returns to its camera
+    if (v.tiling) flyWs(v.tiling.ws)
+    else if (v.open.length && !v.elementMode) { pendingFly.current = v.open[v.open.length - 1]; setNavTick(n => n + 1) }
+    else if (!v.elementMode) fly(v.cam, 750)
+    rippleAt({ x: (vp.W / 2 - v.cam.x) / v.cam.k, y: (vp.H / 2 - v.cam.y) / v.cam.k }, 0.6)
+    toast(`${dir < 0 ? 'Back' : 'Forward'} to step ${i + 1} of ${h.stack.length}: ${v.label}${dir < 0 ? ` (undoing: ${from.label})` : ''}`)
+  }, [toast, fly, vp, flyWs])
 
   const anchorId = () => focused ?? selected
   const traverseDir = useCallback((dx: number, dy: number) => {
@@ -392,7 +427,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   useEffect(() => { if (lensSeen.current !== lens) { lensSeen.current = lens; setOpen([]); setElementMode(null); setTimeout(() => fitAll(1000), 50) } }, [lens, fitAll])
 
   // test / demo hook
-  useEffect(() => { (window as any).__myc = { dbg: () => ({ c: committed.current, f: flight.current, cam: cam.current, now: performance.now() }), open: openEntity, setLens, fitAll, look: (id: string, k = 0.5) => { const p = lay.pos.get(id); if (p) fly({ k, x: vp.W / 2 - p.x * k, y: vp.H / 2 - p.y * k }, 300) } } }, [openEntity, fitAll, lay, fly, vp])
+  useEffect(() => { (window as any).__myc = { hist: () => ({ i: hist.current.i, labels: hist.current.stack.map(v => v.label), pr: pendingRecord.current, f: !!flight.current, z: !!zoomTo.current, c: !!carry.current }), dbg: () => ({ c: committed.current, f: flight.current, cam: cam.current, now: performance.now() }), open: openEntity, setLens, fitAll, look: (id: string, k = 0.5) => { const p = lay.pos.get(id); if (p) fly({ k, x: vp.W / 2 - p.x * k, y: vp.H / 2 - p.y * k }, 300) } } }, [openEntity, fitAll, lay, fly, vp])
 
   // ── host for app bricks ─────────────────────────────────────────────────
   const host: AppHost = useMemo(() => ({
@@ -550,6 +585,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const k = clamp((z0?.k ?? c.k) * f, 0.025, 3.2)
       const w = toWorld(e.clientX, e.clientY)
       zoomTo.current = { k, ax: e.clientX, ay: e.clientY, wx: w.x, wy: w.y }
+      record({ kind: 'zoom' })
       // deep zoom: past the app, into its elements (documents only)
       if (focused && byId.get(focused)?.app === 'editor') {
         const fitK = camFor(winRect(focused), vp.W, vp.H, 0.86).k
@@ -914,6 +950,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
 
       <Hud persona={persona} level={level} lens={lens} setLens={setLens} k={k} now={nowIso()}
         onLevel={l => {
+          record({ kind: 'zoom' })
           if (l === 'Areas') fly(camFor(bounds([...lay.pos.values()], 600), vp.W, vp.H, 0.95, 0.02, 0.06), 800)
           if (l === 'Clusters') fitAll(800)
           if (l === 'Items') { const p = focused ? lay.pos.get(focused)! : centroid([...lay.pos.keys()], lay.pos); fly(camFor({ x: p.x - 1100, y: p.y - 700, w: 2200, h: 1400 }, vp.W, vp.H), 800) }
