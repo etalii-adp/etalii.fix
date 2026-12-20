@@ -14,6 +14,9 @@ import { Illustration } from '../../bricks/ui/Illustration'
 import { layout, centroid, bounds, type Lens, type P } from './layout'
 import { camFor, camLerp, clamp, easeInOut, lerp, smooth, type Cam, type Rect } from './anim'
 import { ENTITY_PHOTO } from '../../bricks/ui/photos'
+import { buildChanges, type Change, type ChangeKind } from '../../bricks/data/changes'
+import { createdAt } from '../../bricks/data/graph'
+type TL = Visit & { kind?: ChangeKind; block?: string }
 import { WaveGrid, type WaveGridHandle } from './WaveGrid'
 import { drawField, drawLinkField, hslToRgb, type FieldShape, type FieldSeg, type LinkSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
@@ -49,6 +52,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   const [toasts, setToasts] = useState<Toast[]>([])
   const [help, setHelp] = useState(false)
   const [sessionVisits, setSessionVisits] = useState<Visit[]>([])
+  const [sessionChanges, setSessionChanges] = useState<Change[]>([])
   const clock = useRef({ base: +new Date(me.now), start: Date.now() })
   const nowIso = () => { const d = new Date(clock.current.base + (Date.now() - clock.current.start) * 6); return `${d.getFullYear()}-12-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
@@ -184,7 +188,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     }
     if (from && reason && from !== id) {
       const k = edgeKey(from, id)
-      if (reason === 'navigated' && !edges.some(e => e.id === k)) setOverrides(o => ({ ...o, added: [...o.added.filter(e => e.id !== k), { id: k, a: from, b: id, reason, weight: 1 }] }))
+      if (reason === 'navigated' && !edges.some(e => e.id === k)) setOverrides(o => ({ ...o, added: [...o.added.filter(e => e.id !== k), { id: k, a: from, b: id, reason, weight: 1, t: nowIso() }] }))
     }
     const fromEnt = from ? world.find(e => e.id === from) : undefined
     const carryOver = !!from && from !== id && open.includes(from) && !open.includes(id) && fromEnt?.app === ent.app
@@ -273,15 +277,21 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lay, edges, openEntity, toast, focused, selected])
 
+  const logChange = (kind: ChangeKind, id: string, what: string, edge?: string) => setSessionChanges(c => [...c, { t: nowIso(), kind, id, who: persona, what, edge }])
   const addUserLink = useCallback((a: string, b: string) => {
     const k = edgeKey(a, b)
-    setOverrides(o => ({ added: [...o.added.filter(e => e.id !== k), { id: k, a, b, reason: 'yours', weight: 1, user: true }], removed: new Set([...o.removed].filter(x => x !== k)) }))
-    toast(`Linked “${byId.get(a)?.title}” with “${byId.get(b)?.title}”`, () => setOverrides(o => ({ ...o, added: o.added.filter(e => e.id !== k) })))
+    const t = nowIso()
+    const what = `“${byId.get(a)?.title}” ↔ “${byId.get(b)?.title}”`
+    setOverrides(o => ({ added: [...o.added.filter(e => e.id !== k), { id: k, a, b, reason: 'yours', weight: 1, user: true, t }], removed: new Set([...o.removed].filter(x => x !== k)) }))
+    logChange('linked', b, `Linked ${what}`, k)
+    toast(`Linked “${byId.get(a)?.title}” with “${byId.get(b)?.title}”`, () => { setOverrides(o => ({ ...o, added: o.added.filter(e => e.id !== k) })); logChange('undo', b, `Undid: linked ${what}`, k) })
   }, [byId, toast])
   const removeLink = useCallback((e: Edge) => {
+    const what = `“${byId.get(e.a)?.title}” ↔ “${byId.get(e.b)?.title}”`
     setOverrides(o => ({ added: o.added.filter(x => x.id !== e.id), removed: new Set(o.removed).add(e.id) }))
-    toast(`Association removed (${REASON_LABEL[e.reason]})`, () => setOverrides(o => { const r = new Set(o.removed); r.delete(e.id); return { ...o, removed: r } }))
-  }, [toast])
+    logChange('unlinked', e.b, `Unlinked ${what}`, e.id)
+    toast(`Association removed (${REASON_LABEL[e.reason]})`, () => { setOverrides(o => { const r = new Set(o.removed); r.delete(e.id); return { ...o, removed: r } }); logChange('undo', e.b, `Undid: unlinked ${what}`, e.id) })
+  }, [toast, byId])
 
   // a new lens rearranges everything: frame the result
   const lensSeen = useRef(lens)
@@ -339,16 +349,33 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     for (const v of all) if (out.at(-1)?.id !== v.id) out.push(v)
     return out
   }, [persona, visible, sessionVisits, byId])
-  const [epi, setEpi] = useState<{ index: number; cue: string | null; before: Cam } | null>(null)
+  // two timelines: Activity (what you worked on) and Changes (what changed, incl. undo/redo).
+  // At the element level both are scoped to the open document.
+  const changes = useMemo(() => buildChanges(persona, visible, edges, sessionChanges), [persona, visible, edges, sessionChanges])
+  const activityList: TL[] = useMemo(() => {
+    if (!elementMode) return visits
+    const doc = byId.get(elementMode)
+    const own = [...(doc?.touches ?? []).map(t => ({ t: t.t, id: elementMode, what: t.what, who: t.who })), ...sessionVisits.filter(v => v.id === elementMode)]
+    return own.sort((a, b) => a.t.localeCompare(b.t))
+  }, [visits, elementMode, byId, sessionVisits])
+  const changeList: TL[] = useMemo(() => changes.filter(c => !elementMode || c.id === elementMode).map(c => ({ t: c.t, id: c.id, what: c.what, who: c.who, kind: c.kind, block: c.block })), [changes, elementMode])
+  const [epi, setEpi] = useState<{ index: number; cue: string | null; before: Cam; mode: 'activity' | 'changes' } | null>(null)
   const epiList = useMemo(() => {
-    if (!epi?.cue) return visits
-    return visits.filter(v => { const e = byId.get(v.id)!; return v.id === epi.cue || e.people?.includes(epi.cue!) || e.place === epi.cue || edges.some(x => (x.a === v.id && x.b === epi.cue) || (x.b === v.id && x.a === epi.cue)) })
-  }, [visits, epi?.cue, byId, edges])
-  const epiOpen = useCallback(() => {
-    setEpi({ index: Math.max(0, visits.length - 2), cue: null, before: { ...cam.current } })
-    const trail = visits.slice(-16).map(v => lay.pos.get(v.id)).filter(Boolean) as P[]
+    const base = epi?.mode === 'changes' ? changeList : activityList
+    if (!epi?.cue) return base
+    return base.filter(v => { const e = byId.get(v.id)!; return v.id === epi.cue || e.people?.includes(epi.cue!) || e.place === epi.cue || edges.some(x => (x.a === v.id && x.b === epi.cue) || (x.b === v.id && x.a === epi.cue)) })
+  }, [activityList, changeList, epi?.mode, epi?.cue, byId, edges])
+  const epiOpen = useCallback((mode: 'activity' | 'changes' = 'activity') => {
+    const list = mode === 'changes' ? changeList : activityList
+    setEpi(e => ({ index: Math.max(0, list.length - (mode === 'activity' && !elementMode ? 2 : 1)), cue: null, before: e?.before ?? { ...cam.current }, mode }))
+    if (elementMode) return // the element layer stays framed; its own content travels in time
+    const trail = list.slice(-16).map(v => lay.pos.get(v.id)).filter(Boolean) as P[]
     if (trail.length) { const r = bounds(trail, 500); flyRect({ x: r.x, y: r.y - r.h * 0.05, w: r.w, h: r.h * 1.5 }, 0.9, 650) }
-  }, [visits, lay, flyRect])
+  }, [activityList, changeList, lay, flyRect, elementMode])
+  // time travel: while browsing Changes, the graph (or the document) is shown as it was then
+  const asOf = epi?.mode === 'changes' ? epiList[clamp(epi.index, 0, epiList.length - 1)]?.t ?? null : null
+  const hiddenAt = useMemo(() => asOf ? new Set(visible.filter(e => createdAt(e) > asOf).map(e => e.id)) : null, [asOf, visible])
+  const edgeHidden = (ed: Edge) => !!asOf && ((ed.t ?? '') > asOf || !!hiddenAt?.has(ed.a) || !!hiddenAt?.has(ed.b))
   const epiCommit = useCallback((id?: string) => {
     setEpi(e => {
       const v = id ?? (e ? epiList[clamp(e.index, 0, epiList.length - 1)]?.id : undefined)
@@ -370,6 +397,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       }
       if (epi) {
         if (e.key === 'Escape') { e.preventDefault(); epiCancel() }
+        if (e.key === 'Tab') { e.preventDefault(); epiOpen(epi.mode === 'activity' ? 'changes' : 'activity') }
         if (e.key === 'ArrowLeft') setEpi(s => s && { ...s, index: clamp(s.index - 1, 0, epiList.length - 1) })
         if (e.key === 'ArrowRight') setEpi(s => s && { ...s, index: clamp(s.index + 1, 0, epiList.length - 1) })
         if (e.key === 'Enter') epiCommit()
@@ -505,7 +533,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     const sc = S(d)
     const rgb = hslToRgb(groupHue(e.id), 70, 58)
     const o = d.o ?? 0
-    if (elementMode === e.id) return { x: sc.x, y: sc.y, r: -1e5, rgb }
+    if (elementMode === e.id || hiddenAt?.has(e.id)) return { x: sc.x, y: sc.y, r: -1e5, rgb }
     if (o > 0.001) {
       // blend continuously from the blob circle into the window rectangle, so nothing jumps
       const [w, h] = sizeOf(e.id)
@@ -551,13 +579,14 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       const hot = selected === e.id || focused === e.id
       const rgb = hslToRgb(groupHue(e.id), 85, hot ? 78 : active ? 44 : 62)
       nodeIndex.set(e.id, linkShapes.length)
-      if (elementMode === e.id) linkShapes.push({ x: p.x, y: p.y, r: -1e5, rgb }) // placeholder: no goo at element level
+      if (elementMode === e.id || hiddenAt?.has(e.id)) linkShapes.push({ x: p.x, y: p.y, r: -1e5, rgb }) // placeholder: no goo (element level, or not created yet)
       else if (o > 0.3) { const [w, h] = sizeOf(e.id); linkShapes.push({ x: p.x, y: p.y, w: lerp(D, w, o) * k - 16, h: lerp(D, h, o) * k - 16, r: 8, rgb }) }
       else linkShapes.push({ x: p.x, y: p.y, r: rimR, rgb })
     }
     for (const ed of edges) {
       if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) continue
       if (elementMode && (ed.a === elementMode || ed.b === elementMode)) continue // the element layer draws its own links
+      if (edgeHidden(ed)) continue
       const a = S(pos(ed.a)), b = S(pos(ed.b))
       const on = activeEdges.has(ed.id) || hoverEdge === ed.id
       const base = REASON_RGB[ed.reason] ?? hslToRgb(groupHue(ed.a), 85, 72)
@@ -587,7 +616,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
     if (linkRef.current) drawLinkField(linkRef.current, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 2)
   })
 
-  const trail = epi ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []
+  const trail = epi && !elementMode ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []
 
   return (
     <div ref={rootRef} className={`myc lvl-${level.toLowerCase()} ${epi ? 'recall' : ''}`} style={{ ['--k' as any]: k }}>
@@ -604,6 +633,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
         {itemA > 0.01 && edges.map(ed => {
           if (!lay.pos.has(ed.a) || !lay.pos.has(ed.b)) return null
           if (elementMode && (ed.a === elementMode || ed.b === elementMode)) return null
+          if (edgeHidden(ed)) return null
           const a = S(pos(ed.a)), b = S(pos(ed.b))
           const on = activeEdges.has(ed.id) || hoverEdge === ed.id
           const cv = curve(a, b)
@@ -633,10 +663,10 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           const [w, h] = sizeOf(e.id)
           const ww = lerp(D, w, o), hh = lerp(D, h, o)
           const z = isOpen ? 10 + open.indexOf(e.id) : selected === e.id ? 5 : 1
-          const nodeA = open.includes(e.id) ? 1 : Math.max(itemA, smooth(0, 0.5, o)) // fade, never pop
+          const nodeA = hiddenAt?.has(e.id) ? 0.07 : open.includes(e.id) ? 1 : Math.max(itemA, smooth(0, 0.5, o)) // fade, never pop; ghost if not created yet
           if (nodeA < 0.01) return null
           return (
-            <div key={e.id} data-entity={e.id} className={`node app-${e.app} ${isOpen ? 'is-open' : ''} ${elementMode === e.id ? 'elements' : ''} ${focused === e.id ? 'focused' : ''} ${selected === e.id ? 'sel' : ''} ${pinned.has(e.id) ? 'pinned' : ''}`}
+            <div key={e.id} data-entity={e.id} className={`node app-${e.app} ${isOpen ? 'is-open' : ''} ${elementMode === e.id ? 'elements' : ''} ${focused === e.id ? 'focused' : ''} ${selected === e.id ? 'sel' : ''} ${pinned.has(e.id) ? 'pinned' : ''} ${asOf && epiList[clamp(epi!.index, 0, epiList.length - 1)]?.id === e.id ? 'changed-now' : ''}`}
               style={{ transform: `translate(${d.x - ww / 2}px, ${d.y - hh / 2}px)`, width: ww, height: hh, borderRadius: lerp(D / 2, 22, o), zIndex: z, opacity: nodeA, ['--hue' as any]: groupHue(e.id), ['--o' as any]: o }}
               onPointerDown={isOpen ? undefined : onNodeDown(e.id)} onPointerMove={isOpen ? undefined : onNodeMove} onPointerUp={isOpen ? undefined : onNodeUp(e.id)} onDoubleClick={isOpen ? undefined : () => openEntity(e.id)}
               onMouseDown={isOpen ? () => { if (focused !== e.id) setOpen(op => [...op.filter(x => x !== e.id), e.id]); setSelected(e.id) } : undefined}>
@@ -652,7 +682,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
                     <button onClick={() => collapse(e.id)} title="Back to blob (Esc)"><Dismiss16Regular /></button>
                   </header>
                   <div className="win-body">
-                    {elementMode === e.id ? <ElementView entity={e} host={host} edges={edges} /> : <AppSlot e={e} host={host} />}
+                    {elementMode === e.id ? <ElementView entity={e} host={host} edges={edges} asOf={asOf ?? undefined} /> : <AppSlot e={e} host={host} />}
                   </div>
                 </div>
               )}
@@ -680,6 +710,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
       </div>
 
       {epi && <Episodic visits={epiList} index={epi.index} byId={byId} cue={epi.cue} persona={persona}
+        mode={epi.mode} onMode={m => epiOpen(m)} scope={elementMode ? byId.get(elementMode)?.title : undefined}
         episodes={buildEpisodes(epiList, byId)}
         onPick={i => setEpi(s => s && { ...s, index: i })} onCommit={id => epiCommit(id)} onCancel={epiCancel}
         onCue={cue => setEpi(s => s && { ...s, cue, index: 1e9 })} />}
@@ -693,7 +724,7 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
           if (l === 'Elements') { const t = focused && byId.get(focused)?.app === 'editor' ? focused : visible.find(e => e.app === 'editor')?.id; if (t) { openEntity(t); setElementMode(t); pendingFly.current = t } }
           if (l === 'Recall') epiOpen()
         }}
-        onRecall={epiOpen} onHelp={() => setHelp(h => !h)} onLogout={onLogout} help={help} openCount={open.length} />
+        onRecall={() => epiOpen()} onHelp={() => setHelp(h => !h)} onLogout={onLogout} help={help} openCount={open.length} />
 
       <div className="toasts">{toasts.map(t => <div key={t.id} className="toast"><LinkMultiple20Regular /> {t.text}{t.undo && <button onClick={() => { t.undo!(); setToasts(x => x.filter(y => y.id !== t.id)) }}>Undo</button>}</div>)}</div>
     </div>

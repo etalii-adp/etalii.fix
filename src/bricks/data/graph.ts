@@ -5,7 +5,16 @@
 import type { Entity, LinkReason, PersonaId, Touch } from './types'
 import { entities as seed, personaById } from './world'
 
-export interface Edge { id: string; a: string; b: string; reason: LinkReason; label?: string; weight: number; user?: boolean }
+export interface Edge { id: string; a: string; b: string; reason: LinkReason; label?: string; weight: number; user?: boolean; /** when the link came into existence */ t?: string }
+
+const WEEK_START = '2026-12-14T07:00'
+/** When an item was created: explicit, else its first touch or document revision. */
+export function createdAt(e: Entity): string {
+  if (e.created) return e.created
+  const ts: string[] = (e.touches ?? []).map(t => t.t)
+  if (e.app === 'editor') e.data?.blocks?.forEach((b: any) => b.revisions?.[0] && ts.push(b.revisions[0].t))
+  return ts.sort()[0] ?? WEEK_START
+}
 export interface Visit { t: string; id: string; what: string; who: string }
 
 export const edgeKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
@@ -30,12 +39,15 @@ export interface Overrides { added: Edge[]; removed: Set<string> }
 export function buildEdges(persona: PersonaId, list: Entity[], overrides?: Overrides): Edge[] {
   const ids = new Set(list.map(e => e.id))
   const edges = new Map<string, Edge>()
-  const add = (a: string, b: string, reason: LinkReason, label?: string) => {
+  const created = new Map(list.map(e => [e.id, createdAt(e)]))
+  const add = (a: string, b: string, reason: LinkReason, label?: string, t0?: string) => {
     if (a === b || !ids.has(a) || !ids.has(b)) return
     const k = edgeKey(a, b)
     const w = REASON_WEIGHT[reason]
     const cur = edges.get(k)
-    if (!cur || cur.weight < w) edges.set(k, { id: k, a, b, reason, label, weight: Math.max(w, cur?.weight ?? 0) })
+    const ca = created.get(a)!, cb = created.get(b)!
+    const t = t0 ?? (ca > cb ? ca : cb) // a link exists once both ends exist
+    if (!cur || cur.weight < w) edges.set(k, { id: k, a, b, reason, label, weight: Math.max(w, cur?.weight ?? 0), t: cur?.t && cur.t < t ? cur.t : t })
   }
   for (const e of list) {
     e.links?.forEach(l => add(e.id, l.to, l.reason, l.label))
@@ -49,7 +61,7 @@ export function buildEdges(persona: PersonaId, list: Entity[], overrides?: Overr
   const h = history(persona, list)
   for (let i = 1; i < h.length; i++) {
     const dt = (+new Date(h[i].t) - +new Date(h[i - 1].t)) / 60000
-    if (dt <= 40 && h[i].id !== h[i - 1].id && !edges.has(edgeKey(h[i].id, h[i - 1].id))) add(h[i - 1].id, h[i].id, 'episode')
+    if (dt <= 40 && h[i].id !== h[i - 1].id && !edges.has(edgeKey(h[i].id, h[i - 1].id))) add(h[i - 1].id, h[i].id, 'episode', undefined, h[i].t)
   }
   overrides?.added.forEach(e => edges.set(e.id, e))
   overrides?.removed.forEach(k => edges.delete(k))

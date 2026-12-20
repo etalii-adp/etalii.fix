@@ -43,6 +43,8 @@ export interface Entity {
   people?: string[]
   place?: string
   touches?: Touch[]
+  /** When the item came into existence; defaults to its first touch or first revision. */
+  created?: string
   // App specific payload; each app brick knows its own shape.
   data?: any
 }

@@ -25,7 +25,8 @@ function diff(a: string, b: string) {
   return out
 }
 
-export function ElementView({ entity, host }: { entity: Entity; host: AppHost; edges: Edge[] }) {
+/** asOf: when the Changes timeline is browsing, show the document as it was at that moment. */
+export function ElementView({ entity, host, asOf }: { entity: Entity; host: AppHost; edges: Edge[]; asOf?: string }) {
   const doc = entity.data as DocData
   const [restored, setRestored] = useState<Record<string, Revision>>({})
   const blocks: DocBlock[] = useMemo(() => doc.blocks.map(b => restored[b.id] ? { ...b, revisions: [...b.revisions, restored[b.id]] } : b), [doc, restored])
@@ -39,7 +40,14 @@ export function ElementView({ entity, host }: { entity: Entity; host: AppHost; e
     const h = setInterval(() => setT(t => { if (t >= ticks.length - 1) { setPlaying(false); return t } return t + 1 }), 900)
     return () => clearInterval(h)
   }, [playing, ticks.length])
-  const now = ticks[T]
+  // the Changes timeline drives the document's time while it is open
+  useEffect(() => {
+    if (!asOf) return
+    let j = -1
+    ticks.forEach((t, i) => { if (t <= asOf) j = i })
+    setT(Math.max(0, j)); setPlaying(false)
+  }, [asOf, ticks])
+  const now = asOf && asOf < ticks[0] ? asOf : ticks[T]
 
   // positions
   let y = 30

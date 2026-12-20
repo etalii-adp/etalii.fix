@@ -5,6 +5,7 @@ import { ENTITY_PHOTO } from '../../bricks/ui/photos'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Entity, PersonaId } from '../../bricks/data/types'
 import type { Visit } from '../../bricks/data/graph'
+import { CHANGE_LABEL, type ChangeKind } from '../../bricks/data/changes'
 import { AppIcon, Avatar, fmt, who } from '../../bricks/ui'
 import { Illustration } from '../../bricks/ui/Illustration'
 
@@ -34,12 +35,14 @@ export function buildEpisodes(visits: Visit[], byId: Map<string, Entity>): Episo
   return out
 }
 
+type TL = Visit & { kind?: ChangeKind }
 interface Props {
-  visits: Visit[]; index: number; byId: Map<string, Entity>; cue: string | null; persona: PersonaId; episodes: Episode[]
+  mode: 'activity' | 'changes'; onMode: (m: 'activity' | 'changes') => void; scope?: string
+  visits: TL[]; index: number; byId: Map<string, Entity>; cue: string | null; persona: PersonaId; episodes: Episode[]
   onPick: (i: number) => void; onCommit: (id: string) => void; onCancel: () => void; onCue: (id: string | null) => void
 }
 
-export function Episodic({ visits, index, byId, cue, persona, episodes, onPick, onCommit, onCancel, onCue }: Props) {
+export function Episodic({ mode, onMode, scope, visits, index, byId, cue, persona, episodes, onPick, onCommit, onCancel, onCue }: Props) {
   const i = Math.max(0, Math.min(index, visits.length - 1))
   const cur = visits[i]
   const curE = cur && byId.get(cur.id)
@@ -65,8 +68,16 @@ export function Episodic({ visits, index, byId, cue, persona, episodes, onPick, 
       <div className="epi-panel">
         <header className="epi-head">
           <div>
-            <h2>Recall</h2>
-            <p>Hold <kbd>Ctrl</kbd>, tap <kbd>Space</kbd> to step back in time. Release to go there. <kbd>Shift</kbd> steps forward, <kbd>Esc</kbd> cancels.</p>
+            <div className="epi-title">
+              <h2>{scope ? <>Recall <small>· {scope}</small></> : 'Recall'}</h2>
+              <div className="epi-modes" role="tablist">
+                <button className={mode === 'activity' ? 'on' : ''} onClick={() => onMode('activity')}>Activity</button>
+                <button className={mode === 'changes' ? 'on' : ''} onClick={() => onMode('changes')}>Changes</button>
+              </div>
+            </div>
+            <p>{mode === 'activity'
+              ? <>Hold <kbd>Ctrl</kbd>, tap <kbd>Space</kbd> to step back through what you worked on. Release to go there. <kbd>Tab</kbd> switches to Changes.</>
+              : <>Every creation, edit, link, undo and redo. {scope ? 'The document' : 'The graph'} is shown as it was at the selected moment. <kbd>Tab</kbd> switches to Activity, <kbd>Esc</kbd> returns to now.</>}</p>
           </div>
           <div className="epi-cues">
             <span className="muted">Remember it by</span>
@@ -105,8 +116,9 @@ export function Episodic({ visits, index, byId, cue, persona, episodes, onPick, 
                     return (
                       <button key={j} ref={on ? selRef : undefined} className={`epi-card ${on ? 'on' : ''} ${v.who !== persona ? 'other' : ''}`} onMouseEnter={() => onPick(j)} onClick={() => onCommit(v.id)}>
                         <div className="epi-thumb">{pic ? <Illustration name={pic} /> : <AppIcon app={e.app} size={40} />}</div>
+                        {v.kind && <span className={`epi-kind k-${v.kind}`}>{CHANGE_LABEL[v.kind]}</span>}
                         <b>{e.title}</b>
-                        <small>{fmt.time(v.t)} · {v.what}</small>
+                        <small>{fmt.time(v.t)} · {v.kind && v.who !== persona ? `${who(v.who).short}: ` : ''}{v.what}</small>
                       </button>
                     )
                   })}
