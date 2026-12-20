@@ -20,6 +20,8 @@ type TL = Visit & { kind?: ChangeKind; block?: string }
 import { WaveGrid, type WaveGridHandle } from './WaveGrid'
 import { drawField, drawLinkField, hslToRgb, type FieldShape, type FieldSeg, type LinkSeg } from './field'
 import { Episodic, buildEpisodes } from './Episodic'
+import { drawFieldGL, drawLinkFieldGL } from './gl'
+const safely = (f: () => void) => { try { f() } catch { /* canvas without a usable context */ } }
 import { ElementView } from './ElementView'
 import { TPL, NEW, tileOptions, defaultTpl, slotRect, type TplId, type TileOption, type WS } from './tiles'
 import { Hud } from './Hud'
@@ -724,8 +726,9 @@ export default function Mycelium({ persona, onLogout }: { persona: PersonaId; on
   }
   const linkSpread = clamp(rimR * 0.38, 4, 44)
   useLayoutEffect(() => {
-    if (fieldRef.current) drawField(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3)
-    if (linkRef.current) drawLinkField(linkRef.current, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 2)
+    // on the graphics card when possible (WebGL2); the JavaScript version is the fallback
+    if (fieldRef.current && !drawFieldGL(fieldRef.current, vp.W, vp.H, fieldShapes, spread, clusterSegs, 2)) safely(() => drawField(fieldRef.current!, vp.W, vp.H, fieldShapes, spread, clusterSegs, 3))
+    if (linkRef.current && !drawLinkFieldGL(linkRef.current, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 1)) safely(() => drawLinkField(linkRef.current!, vp.W, vp.H, linkShapes, linkSegs, linkSpread, 2))
   })
 
   const trail = epi && !elementMode ? epiList.slice(Math.max(0, epi.index - 6), epi.index + 7) : []

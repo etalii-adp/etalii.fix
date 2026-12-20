@@ -3,8 +3,8 @@
 .wavegrid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .myc-bg:active { cursor: grabbing; }
 .myc .links { position: absolute; inset: 0; pointer-events: none; }
-.myc .field.linkfield { filter: blur(.6px) saturate(1.1); }
-.myc .field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: auto; filter: blur(1.5px) saturate(1.15); }
+.myc .field.linkfield { filter: none; }
+.myc .field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: auto; filter: blur(1px); }
 .gmembrane { fill: rgba(200, 215, 255, .55); }
 .edge .mem { fill: currentColor; stroke: none; }
 .edge.on .mem { filter: drop-shadow(0 0 6px currentColor); }
