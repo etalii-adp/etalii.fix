@@ -20,6 +20,8 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
   const cv = useRef<HTMLCanvasElement>(null)
   const ripples = useRef<Ripple[]>([])
   const mouse = useRef({ x: -9999, y: -9999, a: 0 })
+  const fillers = useRef(new Map<string, { x: number; y: number; tx: number; ty: number; dying: boolean; t0: number }>())
+  const lastT = useRef(0)
 
   useImperativeHandle(ref, () => ({
     ripple: (x, y, s = 1) => {
@@ -83,24 +85,58 @@ export const WaveGrid = forwardRef<WaveGridHandle, { cam: { current: Cam }; mode
       ctx.clearRect(0, 0, W, H)
       const real = modeRef.current === 'voronoi' ? sites?.current() ?? [] : []
       const ss: (Site & { fill?: boolean })[] = [...real]
+      const fl = fillers.current
+      const dt = Math.min(0.05, (now - (lastT.current || now)) / 1000)
+      lastT.current = now
       if (real.length >= 3) {
-        // extra cells where the canvas is empty: points on a jittered grid that is pinned to the
-        // world (so they travel with the canvas), kept only far enough from any item
+        // extra cells where the canvas is empty: points on a jittered grid pinned to the world (so they
+        // travel with the canvas), kept only far enough from any item. New cells grow out of their
+        // nearest neighbour and retiring cells shrink back into it, so nothing pops.
         const near = Delaunay.from(real, p => p.x, p => p.y)
         const c0 = cam.current
+        const toW = (x: number, y: number) => ({ x: (x - c0.x) / c0.k, y: (y - c0.y) / c0.k })
         const ws = 2 ** Math.round(Math.log2(240 / c0.k)), st = ws * c0.k
         const i0 = Math.floor((-60 - c0.x) / c0.k / ws) - 1, i1 = Math.ceil((W + 60 - c0.x) / c0.k / ws) + 1
         const j0 = Math.floor((-60 - c0.y) / c0.k / ws) - 1, j1 = Math.ceil((H + 60 - c0.y) / c0.k / ws) + 1
+        const want = new Set<string>()
         let hint = 0
-        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        if ((i1 - i0) * (j1 - j0) < 4000) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
           const h1 = hash(i, j, ws), h2 = hash(j + 17, i - 31, ws)
-          const x = ((i + 0.15 + 0.7 * h1) * ws) * c0.k + c0.x, y = ((j + 0.15 + 0.7 * h2) * ws) * c0.k + c0.y
+          const wx = (i + 0.15 + 0.7 * h1) * ws, wy = (j + 0.15 + 0.7 * h2) * ws
+          const x = wx * c0.k + c0.x, y = wy * c0.k + c0.y
           hint = near.find(x, y, hint)
           const n = real[hint]
           if (Math.hypot(n.x - x, n.y - y) < st * 0.8) continue
-          ss.push({ x, y, hue: n.hue, fill: true })
+          const key = `${ws}:${i}:${j}`
+          want.add(key)
+          const f = fl.get(key)
+          if (f) { f.tx = wx; f.ty = wy; f.dying = false }
+          else {
+            // born at the nearest existing cell centre (item or filler), then glides out
+            let bx = n.x, by = n.y, bd = Math.hypot(n.x - x, n.y - y)
+            for (const o of fl.values()) { if (o.dying) continue; const ox = o.x * c0.k + c0.x, oy = o.y * c0.k + c0.y, d = Math.hypot(ox - x, oy - y); if (d < bd) { bd = d; bx = ox; by = oy } }
+            const b = toW(bx + 0.5, by + 0.5)
+            fl.set(key, { x: b.x, y: b.y, tx: wx, ty: wy, dying: false, t0: now })
+          }
         }
-      }
+        const a = 1 - Math.exp(-dt * 3.2)
+        for (const [key, f] of fl) {
+          const sx = f.x * c0.k + c0.x, sy = f.y * c0.k + c0.y
+          if (!want.has(key)) {
+            // retiring: shrink into the nearest item's cell
+            const n = real[near.find(sx, sy)]
+            const t = toW(n.x, n.y); f.tx = t.x; f.ty = t.y; if (!f.dying) { f.dying = true; f.t0 = now }
+          }
+          const r = f.dying ? 1 - Math.exp(-dt * 5) : a
+          f.x += (f.tx - f.x) * r; f.y += (f.ty - f.y) * r
+          const nx = f.x * c0.k + c0.x, ny = f.y * c0.k + c0.y
+          if (f.dying && (Math.hypot((f.tx - f.x) * c0.k, (f.ty - f.y) * c0.k) < 3 || now - f.t0 > 1400)) { fl.delete(key); continue }
+          if (nx < -W || nx > 2 * W || ny < -H || ny > 2 * H) { if (f.dying) fl.delete(key); continue }
+          const n = real[near.find(nx, ny)]
+          if (Math.hypot(n.x - nx, n.y - ny) < 0.75) continue // coincident sites break the diagram
+          ss.push({ x: nx, y: ny, hue: n.hue, fill: true })
+        }
+      } else fl.clear()
       if (ss.length >= 3) {
         // Voronoi: every item owns the patch of canvas closest to it; the cells breathe on the
         // same slow waves, bend away from the cursor and ripple like the grid does
