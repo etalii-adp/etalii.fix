@@ -120,29 +120,26 @@ void main() {
   float g = kern(length(d0) - m.x, uS);
   vec3 col = c * g;
   int off = int(m.y), cnt = int(m.z);
-  float best = 0.0; int bi = -1;
+  // only the flare (the widening where a line meets this node) belongs to the node's goo; the thin
+  // line itself is drawn separately. Flares are combined with a smooth maximum, so where two
+  // flares meet there is no crease or facet.
+  float s4 = 0.0; vec3 c4 = vec3(0);
   for (int k = 0; k < 256; k++) {
     if (k >= cnt) break;
     int j = off + k;
     float e = texelFetch(uInc, ivec2(j % 1024, j / 1024), 0).r;
     int si = int(abs(e)) - 1; float u, neck;
-    float v = segK(p, si, e > 0.0 ? 1 : 2, false, u, neck);
-    if (v > best) { best = v; bi = si; }
+    float vf = segK(p, si, e > 0.0 ? 1 : 2, false, u, neck);
+    float vt = segK(p, si, 0, true, u, neck);
+    float x = max(0.0, vf - vt);
+    float w = x * x * x * x;
+    s4 += w; c4 += w * texelFetch(uSegs, ivec2(2, si), 0).rgb;
   }
-  if (bi >= 0) { g += best; col += best * texelFetch(uSegs, ivec2(2, bi), 0).rgb; }
+  float best = sqrt(sqrt(s4));
+  if (s4 > 0.0) { g += best; col += best * c4 / s4; }
   if (g <= 0.0) discard;
   o = vec4(col / g, g);
   gl_FragDepth = 1.0 - clamp(g / 8.0, 0.0, 1.0);
-}`
-// link field, pass 2: every line thin on its own, lines by max
-const FS_LINE = FS_HEAD + `
-flat in int vI; out vec4 o;
-void main() {
-  float u, neck;
-  float v = segK(px(), vI, 0, true, u, neck);
-  if (v <= 0.0) discard;
-  o = vec4(texelFetch(uSegs, ivec2(2, vI), 0).rgb, v);
-  gl_FragDepth = 1.0 - clamp(v / 8.0, 0.0, 1.0);
 }`
 // link field, pass 3: the same lines composited over each other in a fixed order (by type),
 // so lines of one type sit together in their own layer
@@ -157,23 +154,17 @@ void main() {
 }`
 const FS_LCOMB = `#version 300 es
 precision highp float;
-uniform sampler2D uA; uniform sampler2D uB; uniform sampler2D uN;
+uniform sampler2D uA; uniform sampler2D uN;
 out vec4 o;
 float sm(float a, float z, float x) { return smoothstep(a, z, x); }
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
-  vec4 A = texelFetch(uA, ip, 0), B = texelFetch(uB, ip, 0);
+  vec4 A = texelFetch(uA, ip, 0);
   vec4 layered = texelFetch(uN, ip, 0);
-  float bf = A.a, lf = B.a, f = max(bf, lf);
-  if (f < 0.16) { o = layered; return; }
-  vec3 c = A.rgb;
-  if (lf > 0.0) {
-    float s = bf <= 0.0 ? 0.0 : max(sm(0.3, 0.75, bf), sm(-0.35, 0.35, bf - lf));
-    c = B.rgb + (A.rgb - B.rgb) * s;
-  }
-  float al = sm(0.16, 0.62, f) * 220.0 / 255.0;
-  // away from any node's goo, the lines show in their layer order
-  o = mix(layered, vec4(c * al, al), sm(0.02, 0.25, bf));
+  // node goo (node + its flares) lies over the lines, which are composited in their layer order;
+  // no line ever cuts into another
+  float al = sm(0.16, 0.62, A.a) * 220.0 / 255.0;
+  o = vec4(A.rgb * al, al) + layered * (1.0 - al);
 }`
 
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
@@ -375,15 +366,6 @@ export function drawLinkFieldGL(cv: HTMLCanvasElement, W: number, H: number, nod
   const pn = g.prog('node', VS_NODE, FS_NODE)
   g.common(pn, W, H, spread, SC)
   if (nodes.length) gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodes.length)
-  // pass 2: thin lines
-  const B = g.target('lB')
-  g.begin(B, true)
-  if (sg.length) {
-    const pl = g.prog('line', VS_SEG, FS_LINE)
-    g.common(pl, W, H, spread, SC)
-    gl.uniform1i(pl.u.uThin, 1)
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, sg.length)
-  }
   const C = g.target('lC')
   g.begin(C, false)
   if (sg.length) {
@@ -395,7 +377,7 @@ export function drawLinkFieldGL(cv: HTMLCanvasElement, W: number, H: number, nod
     gl.disable(gl.BLEND)
   }
   const pc = g.prog('lcomb', VS_FULL, FS_LCOMB)
-  g.combine(pc, [A.tex[0], B.tex[0], C.tex[0]], ['uA', 'uB', 'uN'])
+  g.combine(pc, [A.tex[0], C.tex[0]], ['uA', 'uN'])
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
   gl.drawArrays(gl.TRIANGLES, 0, 6)
   return true
